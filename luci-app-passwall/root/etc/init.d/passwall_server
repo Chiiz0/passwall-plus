@@ -18,7 +18,12 @@ boot() {
 }
 
 start() {
-	lua /usr/lib/lua/luci/passwall/server_app.lua start
+	local generation=$(cat /etc/passwall/.pending-passwall_server 2>/dev/null) tmp
+	lua /usr/lib/lua/luci/passwall/server_app.lua start || return 1
+	if [ -n "$generation" ]; then
+		tmp=$(mktemp /var/run/passwall_server.applied.XXXXXX) || return 1
+		printf '%s' "$generation" > "$tmp" && mv -f "$tmp" /var/run/passwall_server.applied
+	fi
 }
 
 stop() {

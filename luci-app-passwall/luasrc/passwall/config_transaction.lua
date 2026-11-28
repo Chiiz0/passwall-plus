@@ -50,12 +50,45 @@ end
 function M.check(expected, config)
 	return type(expected) == 'string' and #expected == 64 and expected == M.revision(config)
 end
+-- A service acknowledges the save it started with. A later save stays pending
+-- even when an older restart finishes after it. rpcd's session delta stays empty.
+local function saved_path(config)
+	assert(config == 'passwall' or config == 'passwall_server', 'invalid_config')
+	return '/etc/passwall/.pending-' .. config
+end
+
+function M.pending(config)
+	local fs = require 'nixio.fs'
+	local saved = fs.readfile(saved_path(config)) or ''
+	local baseline, desired = saved:match('^(%x+) (%x+)$')
+	if not desired then return false end
+	local applied = fs.readfile('/var/run/' .. config .. '.applied') or ''
+	local previous, active = applied:match('^(%x+) (%x+)$')
+	return desired ~= (previous == baseline and active or baseline)
+end
+
+function M.record_save(config, before, after)
+	assert(held, 'config_lock_required')
+	if before == after then return end
+	local fs = require 'nixio.fs'
+	local path = saved_path(config)
+	local baseline = before
+	if M.pending(config) then baseline = assert(fs.readfile(path)):match('^(%x+) ') end
+	assert(fs.writefile(path .. '.tmp', baseline .. ' ' .. after))
+	assert(fs.rename(path .. '.tmp', path))
+end
+
 -- Persist this cursor's view without rpcd's commit-triggered service reload.
 -- This also consumes its session delta, so LuCI's global Apply cannot replay it.
-function M.commit(cursor, config)
+function M.commit(cursor, config, check_exits)
 	assert(held, 'config_lock_required')
 	assert(config == 'passwall' or config == 'passwall_server', 'invalid_config')
 	local fs, nixio = require 'nixio.fs', require 'nixio'
+	if check_exits and config == 'passwall' then
+		require('luci.passwall.failover').reconcile(cursor, config, '@global[0]')
+	end
+	local changes = assert(cursor:changes(config))
+	if not next(changes[config] or changes) then return true end
 	local sections, lines = {}, {}
 	for _, section in pairs(assert(cursor:get_all(config))) do sections[#sections + 1] = section end
 	table.sort(sections, function(a,b) return a['.index'] < b['.index'] end)

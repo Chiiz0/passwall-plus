@@ -120,9 +120,9 @@ end
 function uci_save(cursor, config, commit, apply)
 	if not cursor then cursor = uci end
 	if require("luci.passwall.config_transaction").active() then
-		assert(cursor:save(config)); require("luci.passwall.config_transaction").commit(cursor, config)
+		assert(cursor:save(config)); require("luci.passwall.config_transaction").commit(cursor, config, true)
 		if apply then require("luci.passwall.config_transaction").after(function()
-			sys.call("/etc/init.d/" .. config .. " reload >/dev/null 2>&1 &")
+			sys.call("/etc/init.d/" .. config .. " restart >/dev/null 2>&1 &")
 		end) end
 		return true
 	end
@@ -1754,11 +1754,11 @@ function set_default_cbi()
 			local original = self.uci
 			self.uci = setmetatable({}, {__index = function(_, key)
 				if key == "commit" then return function(_, name)
-					return require("luci.passwall.config_transaction").commit(original, name)
+					return require("luci.passwall.config_transaction").commit(original, name, true)
 				end end
 				if key == "apply" then return function()
 					require("luci.passwall.config_transaction").after(function()
-						sys.call("/etc/init.d/" .. config .. " reload >/dev/null 2>&1 &")
+						sys.call("/etc/init.d/" .. config .. " restart >/dev/null 2>&1 &")
 					end)
 					return true
 				end end
@@ -1791,9 +1791,14 @@ function set_default_cbi()
 				-- Save persists only this config under the lock. Apply retains the
 				-- existing guarded service lifecycle; no pending RPC delta can later
 				-- overwrite a cloud transaction through LuCI's global Apply button.
-				if self.save then assert(self.uci:commit(self.config))
-				else self.uci:revert(self.config) end
-				self.config_revision = T.form_revision(self.config)
+				if self.save then
+					assert(self.uci:commit(self.config))
+					local saved = T.form_revision(self.config)
+					T.record_save(self.config, self.config_revision, saved)
+					self.config_revision = saved
+				else
+					self.uci:revert(self.config)
+				end
 			end)
 			if not ok then
 				self.save, self.apply_needed, self.passwall_conflict = false, false, true

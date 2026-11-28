@@ -20,10 +20,18 @@ switch_result() { switch_write result "$1"; }
 switch_phase() { switch_write phase "$1"; }
 switch_settled() {
 	switch_current || return 1
+	switch_result "$1"
+	case "$1" in
+		ready|rolled_back)
+			local generation=$(switch_read save_generation)
+			if [ -n "$generation" ]; then
+				printf '%s' "$generation" > /var/run/passwall.applied.tmp && mv -f /var/run/passwall.applied.tmp /var/run/passwall.applied
+			fi
+		;;
+	esac
+	switch_write attempts 0
 	switch_write handled "$SWITCH_REQUEST"
 	switch_phase idle
-	switch_result "$1"
-	switch_write attempts 0
 	case "$SWITCH_REQUEST" in *' boot') touch "${LOCK_PATH}/${CONFIG}_ready.lock" ;; esac
 }
 
@@ -368,6 +376,7 @@ switch_failed() {
 switch_run() {
 	local action="$1" role="${2:-primary}" expected="$3" old_ok=0
 	switch_current || return 0
+	switch_write save_generation "$(cat /etc/passwall/.pending-passwall 2>/dev/null)" || return 1
 	switch_capture "$expected" || return 1
 	if ! switch_guard_needed && [ "$(config_n_get @global[0] enabled 0)" != 1 ] &&
 		[ "$(config_n_get @global[0] acl_enable 0)" != 1 ]; then

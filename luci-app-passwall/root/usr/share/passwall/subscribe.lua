@@ -1993,6 +1993,7 @@ local function remap_global(nodes)
 	end
 	if primary.currentNode then apply(primary, main) end
 	apply(backup, standby)
+	require("luci.passwall.failover").reconcile(uci, c_config, "@global[0]")
 end
 
 local function select_node(nodes, config, parent)

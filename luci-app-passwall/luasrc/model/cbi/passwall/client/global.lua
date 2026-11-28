@@ -135,9 +135,11 @@ for _, v in ipairs(nodes_table) do
 		exit_types[v.id] = v.node_type
 	end
 end
+backup.primary_option = s.fields.node
+backup.exit_types = exit_types
 function backup.validate(self, value, section)
 	if value == "" then return value end
-	local primary = s.fields.node:formvalue(section) or m:get(section, "node")
+	local primary = self.primary_option:formvalue(section) or self.map:get(section, "node")
 	if primary ~= value and exit_types[value] and exit_types[primary] == exit_types[value] then return value end
 	return nil, translate("Choose two different proxy nodes or two different OpenVPN nodes.")
 end

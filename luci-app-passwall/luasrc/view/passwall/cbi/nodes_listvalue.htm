@@ -107,6 +107,8 @@ local dropdown_data = {
 	group_refs = group_refs,
 	group_order = group_order,
 	cbid = cbid,
+	primary = self.primary_option and self.primary_option:cbid(section),
+	exit_types = self.exit_types,
 }
 %>
 <script>
@@ -149,6 +151,9 @@ local dropdown_data = {
 	</div>
 </div>
 
+<% if self.primary_option then %>
+<small id="<%=cbid%>.notice" role="status" aria-live="polite"></small>
+<% end %>
 <script type="text/javascript">
 //<![CDATA[
 (function(){
@@ -159,6 +164,29 @@ local dropdown_data = {
 	const labelSpan = document.getElementById(cbid + ".label");
 	const searchInput = document.getElementById(cbid + ".search");
 	const listContainer = document.getElementById(cbid + ".list");
+
+	const data = window.lv_dropdown_data[cbid];
+	if (data.primary) {
+		const primary = document.getElementById(data.primary);
+		const notice = document.getElementById(cbid + ".notice");
+		hiddenSelect.addEventListener("change", () => { if (hiddenSelect.value) notice.textContent = ""; });
+		const sync = () => {
+			const available = key => lv_backup_allowed(data.exit_types, primary.value, key);
+			const cleared = hiddenSelect.value && !available(hiddenSelect.value);
+			if (cleared) {
+				lv_change(cbid, listContainer, hiddenSelect, labelSpan, searchInput, "", data.ungrouped[0].label);
+				hiddenSelect.dispatchEvent(new Event("change", {bubbles: true}));
+			}
+			const hasBackup = Object.keys(data.exit_types).some(available);
+			display.parentNode.style.display = hasBackup ? "" : "none";
+			notice.textContent = !data.exit_types[primary.value] ? <%=json.stringify(translate("Choose an ordinary proxy or OpenVPN primary to enable a backup."))%>
+				: !hasBackup ? <%=json.stringify(translate("No compatible backup is available for this primary."))%>
+				: cleared ? <%=json.stringify(translate("Backup cleared. Select a different backup or leave failover disabled."))%> : "";
+			lv_closePanel(cbid, panel, listContainer, hiddenSelect, searchInput);
+		};
+		primary.addEventListener("change", sync);
+		sync();
+	}
 
 	// 点击 display
 	display.addEventListener("click", function(e){
@@ -175,7 +203,7 @@ local dropdown_data = {
 	});
 	lv_registerAdaptive(cbid);
 	setTimeout(() => {
-		labelSpan.textContent = lv_ellipsisByWidth(cbid, '<%=pcdata(current_label ~= "" and current_label or ("( "..translate("Not Set").." )"))%>');
+		labelSpan.textContent = lv_ellipsisByWidth(cbid, labelSpan.title || labelSpan.textContent);
 	}, 100);
 })();
 //]]>

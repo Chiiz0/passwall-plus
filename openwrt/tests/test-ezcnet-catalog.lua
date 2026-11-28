@@ -47,6 +47,14 @@ assert(#M.references(c).standby==1 and M.references(c).standby[1].field=='backup
 local ok,err=pcall(M.prepare,c,{action='nodes.delete',ids={'a'}},function() end);assert(not ok and err=='node_in_use')
 c=cursor();M.prepare(c,{action='nodes.delete',ids={'a'},replacement='b'},function() end)
 c=cursor();assert(c:get('passwall','global','node')=='b');assert(c:get('passwall','c','preproxy_node')=='b');assert(c:get('passwall','shunt','rule1')=='b');assert(#c:get('passwall','balancer','balancing_node')==1);assert(c:get('passwall','a')==nil)
+assert(c:get('passwall','global','backup_node')=='standby')
+-- Promoting the standby, including by deletion/replacement, cannot leave both
+-- roles pointing at the same section.
+M.prepare(c,{action='nodes.switch',id='standby'},function() end)
+c=cursor();assert(c:get('passwall','global','node')=='standby' and not c:get('passwall','global','backup_node'))
+c:set('passwall','global','backup_node','b');c:commit('passwall')
+M.prepare(c,{action='nodes.delete',ids={'standby'},replacement='b'},function() end)
+c=cursor();assert(c:get('passwall','global','node')=='b' and not c:get('passwall','global','backup_node'))
 c:set('passwall','b','to_node','c');c:commit('passwall')
 ok,err=pcall(M.prepare,c,{action='nodes.edit',id='b',name='B changed',group='test'},function() end);assert(not ok and err=='reference_cycle')
 print('PASS all reference fields, list de-duplication, OpenVPN preproxy and cycle protection')

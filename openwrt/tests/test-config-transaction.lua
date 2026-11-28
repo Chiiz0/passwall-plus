@@ -6,6 +6,8 @@ local fs=require'nixio.fs'
 local nixio=require'nixio'
 local originals={}
 for _,name in ipairs(B.files) do originals['/'..name]=fs.readfile('/'..name) or false end
+local saved_path, ack_path = '/etc/passwall/.pending-passwall_server', '/var/run/passwall_server.applied'
+for _,path in ipairs({saved_path,ack_path}) do originals[path]=fs.readfile(path) or false end
 local function restore()
  for path,data in pairs(originals) do if data==false then fs.remove(path) else assert(fs.writefile(path,data)) end end
 end
@@ -18,6 +20,17 @@ local function stage(name)
 end
 local ok,err=pcall(function()
  assert(T.acquire());assert(T.acquire());T.release();assert(T.active());T.release();assert(not T.active())
+ local server='passwall_server'
+ fs.remove(saved_path);fs.remove(ack_path)
+ local a,b,c=string.rep('a',64),string.rep('b',64),string.rep('c',64)
+ assert(T.run(function() T.record_save(server,a,a) end));assert(not T.pending(server))
+ assert(T.run(function() T.record_save(server,a,b) end));assert(T.pending(server))
+ local applying=assert(fs.readfile(saved_path))
+ assert(T.run(function() T.record_save(server,b,c) end))
+ assert(fs.writefile(ack_path,applying));assert(T.pending(server),'older completion consumed a newer save')
+ assert(fs.writefile(ack_path,assert(fs.readfile(saved_path))));assert(not T.pending(server))
+ assert(T.run(function() T.record_save(server,c,b);T.record_save(server,b,c) end))
+ assert(not T.pending(server),'returning to the active settings still reports pending')
  local revision=T.revision('passwall');assert(T.check(revision,'passwall'));assert(not T.check(string.rep('0',64),'passwall'))
  local failed=T.run(function() error('expected',0) end);assert(not failed and not T.active())
  -- A separate process uses the exact POSIX lock used by cloud/subscription workers.

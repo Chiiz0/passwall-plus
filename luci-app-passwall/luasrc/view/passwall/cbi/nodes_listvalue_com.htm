@@ -625,12 +625,18 @@
 		lv_updateGroupCounts(cbid, listContainer, hiddenSelect, searchInput);
 	}
 
+	function lv_backup_allowed(types, primary, key) {
+		return key !== primary && typeof types[key] === "string" && types[key] === types[primary];
+	}
+
 	function lv_render_dropdown_list(cbid, panel, listContainer, hiddenSelect, labelSpan, searchInput, display) {
-		if (window.lv_dropdown_rendered[cbid]) return;
 		const data = window.lv_dropdown_data[cbid];
 		if (!data) return;
 		if (!listContainer) return;
 
+		const primary = data.primary && document.getElementById(data.primary).value;
+		const rendered = window.lv_dropdown_rendered[cbid];
+		if (rendered && rendered.primary === primary) return;
 		let html = "";
 
 		// 无组项
@@ -654,8 +660,10 @@
 		// 分组项
 		const groupPool = window.lv_groups_pool && window.lv_groups_pool[data.appname];
 		data.group_order.forEach((gname, index) => {
-			const items = data.groups ? data.groups[gname] : groupPool && groupPool[data.group_refs[index]];
+			let items = data.groups ? data.groups[gname] : groupPool && groupPool[data.group_refs[index]];
 			if (!Array.isArray(items)) return;
+			if (data.primary) items = items.filter(item => lv_backup_allowed(data.exit_types, primary, item.key));
+			if (!items.length) return;
 
 			html += `
 			<div class="lv-group" data-group="${lv_idSafe(gname)}" style="margin-bottom:8px;">
@@ -687,10 +695,23 @@
 
 		listContainer.innerHTML = html;
 
-		window.lv_dropdown_rendered[cbid] = true;
+		window.lv_dropdown_rendered[cbid] = {primary};
 
 		lv_adaptiveStyle(cbid);
 		lv_updateGroupCounts(cbid, listContainer, hiddenSelect, searchInput);
+
+		// 切换组
+		listContainer.querySelectorAll(".lv-group-title").forEach(title => {
+			title.addEventListener("click", function() {
+				const g = this.closest(".lv-group")?.getAttribute("data-group");
+				if (g) {
+					lv_toggleGroup(listContainer, cbid, g);
+					lv_repositionPanel(panel, display);
+				}
+			});
+		});
+
+		if (rendered) return;
 
 		// 点击项（无组与组内项都使用 li[data-key]）
 		listContainer.addEventListener("click", function(e){
@@ -698,6 +719,10 @@
 			while(li && li !== listContainer && !li.hasAttribute('data-key')) li = li.parentNode;
 			if(!li || li === listContainer) return;
 			const key = li.getAttribute('data-key') || "";
+			if (data.primary && key) {
+				const current = document.getElementById(data.primary).value;
+				if (!lv_backup_allowed(data.exit_types, current, key)) return;
+			}
 			const text = li.querySelector(".lv-item-label")?.textContent || li.textContent || key;
 
 			const changed = key !== hiddenSelect.value;
@@ -707,9 +732,7 @@
 			}
 			lv_closePanel(cbid,panel,listContainer,hiddenSelect,searchInput);
 			if (changed) {
-				setTimeout(() => {
-					hiddenSelect.dispatchEvent(new Event('change', { bubbles: true }));
-				}, 0);
+				hiddenSelect.dispatchEvent(new Event('change', { bubbles: true }));
 			}
 		});
 
@@ -724,17 +747,6 @@
 			e.stopPropagation();
 			e.preventDefault();
 			searchInput.blur();
-		});
-
-		// 切换组
-		listContainer.querySelectorAll(".lv-group-title").forEach(title => {
-			title.addEventListener("click", function() {
-				const g = this.closest(".lv-group")?.getAttribute("data-group");
-				if (g) {
-					lv_toggleGroup(listContainer, cbid, g);
-					lv_repositionPanel(panel, display);
-				}
-			});
 		});
 
 		// 防止 panel 惯性滚动穿透

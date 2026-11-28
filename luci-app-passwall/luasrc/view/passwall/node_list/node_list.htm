@@ -8,6 +8,7 @@ local section_tag = is_js_luci and "div" or "fieldset"
 
 local shunt_rule_list = {}
 local node = map:get("@global[0]", "node")
+local backup = map:get("@global[0]", "backup_node")
 if node then
 	local node_protocol = map:get(node, "protocol")
 	if node_protocol == "_shunt" then
@@ -1402,6 +1403,9 @@ table td, .table .td {
 			const setNodeDiv = document.getElementById("set_node_div");
 			setNodeDiv.style.background = getBg(document.querySelector('.cbi-section')) || getBg(document.body) || getBg(document.documentElement) || '';
 			setNodeDiv.style.display = "block";
+			const core = document.getElementById("cbid.<%=appname%>." + cbi_id + ".type")?.value;
+			this.clearsBackup = setNodeDiv.dataset.backup && (setNodeDiv.dataset.backup === cbi_id
+				|| protocol.startsWith("_") || (core === "OpenVPN") !== (setNodeDiv.dataset.backupVpn === "1"));
 			const node_name = document.getElementById("cbid.<%=appname%>." + cbi_id + ".remarks").value;
 			document.getElementById("set_node_name").textContent = node_name;
 			const shunt_div = document.getElementById("set_node_shunt_div");
@@ -1414,7 +1418,9 @@ table td, .table .td {
 			document.getElementById("set_node_name").textContent = "";
 		},
 		set(type, config) {
-			if (confirm('<%:Are you sure set this node?%>') == true){
+			const message = type === "@global[0]" && this.clearsBackup
+				? '<%:Using this primary will clear the current backup. Continue?%>' : '<%:Are you sure set this node?%>';
+			if (confirm(message)){
 				ajax.abortAll();
 				PasswallRequest.navigate('<%=api.url("set_node")%>', {type: type, config: config, section: this.section});
 			}
@@ -1860,7 +1866,7 @@ table td, .table .td {
 </div>
 
 <div style="display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center;">
-	<div id="set_node_div">
+	<div id="set_node_div" data-backup="<%=pcdata(backup or "")%>" data-backup-vpn="<%=(backup and map:get(backup, "type") == "OpenVPN") and "1" or "0"%>">
 		<div class="pw-set-node-header">
 			<div class="pw-set-node-title"><span class="pw-set-node-label"><%:You choose node is:%></span> <a id="set_node_name"></a></div>
 			<button class="pw-set-node-close" type="button" onclick="set_node_div.close()" title="<%:Close%>" aria-label="<%:Close%>">

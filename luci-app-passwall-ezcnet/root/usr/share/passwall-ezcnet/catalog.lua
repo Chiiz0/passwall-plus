@@ -231,6 +231,7 @@ function M.prepare(c,op,progress)
   local source=c:get('passwall',op.id,'ezcnet_source');if source and c:get('passwall',source)=='subscribe_list' then c:set('passwall',source,'ezcnet_last_node',op.id) end
  else error('unsupported_action',0) end
  local count=0;c:foreach('passwall','nodes',function() count=count+1 end);check(count<=2000,'too_many_nodes')
+ require('luci.passwall.failover').reconcile(c,'passwall',C.global(c))
  validate_references(c);assert(c:commit('passwall'));return out
 end
 function M.test(c,op,progress)

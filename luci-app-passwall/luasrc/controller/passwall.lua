@@ -68,6 +68,7 @@ function index()
 	entry({"admin", "services", appname, "server_user_config"}, cbi(appname .. "/server/user_config")).leaf = true
 
 	--[[ API ]]
+	entry({"admin", "services", appname, "pending_changes"}, call("pending_changes")).leaf = true
 	entry({"admin", "services", appname, "plus_status"}, call("plus_status")).leaf = true
 	entry({"admin", "services", appname, "plus_create"}, post("config_action", "plus_create")).leaf = true
 	entry({"admin", "services", appname, "server_update_config"}, post("config_action", "server_update_config")).leaf = true
@@ -335,6 +336,20 @@ function clear_log()
 	luci.sys.call("echo '' > /tmp/log/passwall.log")
 end
 
+function pending_changes()
+	local T = require "luci.passwall.config_transaction"
+	local result = {}
+	for _, config in ipairs({c_config, api.s_config}) do
+		if T.pending(config) then
+			local access = util.ubus("session", "access", {ubus_rpc_session=luci.dispatcher.context.authsession,
+				scope="uci", object=config, ["function"]="read"})
+			result[config] = access and access.access or false
+		end
+	end
+	http.header("Cache-Control", "no-store")
+	http_write_json(result)
+end
+
 function plus_status()
 	http.header("Cache-Control", "no-store")
 	http_write_json(require("luci.passwall.overview").collect())
@@ -508,11 +523,21 @@ function urltest_node()
 	http_write_json(e)
 end
 
+local function check_backup(section, data)
+	if data.backup_node and data.backup_node ~= "" and uci:get(c_config, section) == "global" then
+		local primary = data.node or uci_get(section, "node")
+		if not require("luci.passwall.failover").compatible(uci, c_config, primary, data.backup_node) then
+			error("invalid_backup_node", 0)
+		end
+	end
+end
+
 function update_config()
 	local id = http.formvalue("id") -- Node id
 	local data = http.formvalue("data") -- json new Data
 	if id and data then
 		local data_t = jsonParse(data) or {}
+		check_backup(id, data_t)
 		if next(data_t) then
 			for k, v in pairs(data_t) do
 				uci_set(id, k, v)
@@ -565,6 +590,7 @@ function set_node()
 	local type = http.formvalue("type")
 	local config = http.formvalue("config")
 	local section = http.formvalue("section")
+	if config == "backup_node" then check_backup(type, {backup_node=section}) end
 	if type == "@global[0]" then
 		local node_protocol = uci_get(section, "protocol")
 		if node_protocol == "_shunt" then
@@ -1269,7 +1295,11 @@ function config_action(action)
 	local ok, err = T.run(function()
 		local expected = http.formvalue("config_revision")
 		if expected and not T.check(expected, configs[1]) then error("config_conflict", 0) end
-		return _M[action]()
+		local before = {}
+		for _, config in ipairs(configs) do before[config] = T.form_revision(config) end
+		local result = _M[action]()
+		for _, config in ipairs(configs) do T.record_save(config, before[config], T.form_revision(config)) end
+		return result
 	end)
 	if not ok then
 		for _, config in ipairs(configs) do pcall(function() uci:revert(config) end) end

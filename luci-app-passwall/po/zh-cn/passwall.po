@@ -2702,3 +2702,30 @@ msgstr "请选择两个不同的普通代理节点，或两个不同的 OpenVPN 
 
 msgid "Using backup exit"
 msgstr "正在使用备用出口"
+
+msgid "PassWall: saved, not applied"
+msgstr "PassWall 已保存，尚未应用"
+
+msgid "PassWall server: saved, not applied"
+msgstr "PassWall 服务端已保存，尚未应用"
+
+msgid "Changes saved but not yet applied. Use Save & Apply to activate the saved settings."
+msgstr "配置已保存，尚未应用。点击「保存并应用」使已保存的配置生效。"
+
+msgid "No compatible backup is available for this primary."
+msgstr "没有其他同类节点可作备用出口。添加另一个同类节点后即可选择。"
+
+msgid "Backup cleared. Select a different backup or leave failover disabled."
+msgstr "原备用出口与新主节点不兼容，已从表单清除。可另选备用出口，或保持关闭。"
+
+msgid "Saved primary exit"
+msgstr "已保存的主出口"
+
+msgid "Saved backup exit"
+msgstr "已保存的备用出口"
+
+msgid "Choose an ordinary proxy or OpenVPN primary to enable a backup."
+msgstr "请先选择普通代理或 OpenVPN 主节点，再配置备用出口。"
+
+msgid "Using this primary will clear the current backup. Continue?"
+msgstr "切换到这个主节点会清除当前备用出口。确定继续吗？"

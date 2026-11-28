@@ -73,16 +73,9 @@ local sid = "@global[0]"
 	function to_edit_node(btn, stype) {
 		if (!btn) return;
 		if (!stype) return;
-		let hidden_select = null;
-		const stype_dom = document.getElementById("cbi-<%=appname%>-" + stype);
-		if (!stype_dom) return;
-		const selects = stype_dom.querySelectorAll('select[id^="cbid."][id*="."][id$="node"]');
-		const idReg = /^cbid\..*\..*node$/;
-		for (const sel of selects) {
-			if ( idReg.test(sel.id) && getComputedStyle(sel).display === "none" && (sel.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-				hidden_select = sel;
-			}
-		}
+		const target = btn.closest('[data-edit-select]');
+		const hidden_select = target ? document.getElementById(target.dataset.editSelect)
+			: btn.closest('.td')?.querySelector('select');
 		if (!hidden_select) return;
 		let node_select_value = hidden_select?.options[0]?.value;
 		if (!node_select_value || node_select_value.indexOf("_default") === 0 || node_select_value.indexOf("_direct") === 0 || node_select_value.indexOf("_blackhole") === 0) {
@@ -148,11 +141,7 @@ local sid = "@global[0]"
 				if (!node_select) continue;
 				const cbid = el.id.replace(/\.main$/, "");
 				const hidden_select = document.getElementById(cbid);
-				const node_select_value = hidden_select?.options[0]?.value;
-				if (!node_select_value || node_select_value.indexOf("tcp") === 0 || node_select_value.indexOf("_default") === 0 || node_select_value.indexOf("_direct") === 0 || node_select_value.indexOf("_blackhole") === 0) {
-					continue;
-				}
-
+				if (!hidden_select) continue;
 				let html = '<a href="#" onclick="return to_edit_node(this, global_id);"><%:Edit%></a>';
 
 				const m = cbid.match(/\.node$/);
@@ -168,6 +157,14 @@ local sid = "@global[0]"
 				} else {
 					node_select.insertAdjacentHTML("beforeend", html);
 				}
+				const actions = (placeholder || node_select).querySelector('.node-actions');
+				actions.dataset.editSelect = cbid;
+				const update = () => {
+					const value = hidden_select.value;
+					actions.style.display = value && !/^(_default|_direct|_blackhole)/.test(value) ? "inline-flex" : "none";
+				};
+				hidden_select.addEventListener('change', update);
+				update();
 			}
 		}
 
@@ -192,7 +189,7 @@ local sid = "@global[0]"
 					html += '<a href="#" onclick="window.open(\'' + '<%=api.url("get_socks_log")%>?name=' + id.replace("cbi-<%=appname%>-", "") + '\', \'_blank\')"><%:Log%></a>';
 
 					node_select.insertAdjacentHTML("afterend",
-						'<div class="node-actions" style="display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; margin-left:4px;">'
+						'<div class="node-actions" data-edit-select="' + cbid + '" style="display:inline-flex; align-items:center; gap:4px; flex-wrap:wrap; margin-left:4px;">'
 						+ html + '</div>'
 					);
 				} catch(err) {

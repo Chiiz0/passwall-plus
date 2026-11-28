@@ -45,6 +45,9 @@ function M.apply(cursor, section, config)
 		assert(cursor:set("passwall", section, dns_key, mode))
 		assert(cursor:set("passwall", section, "v2ray_dns_mode", "tcp"))
 	end
+	if cursor:get("passwall", section, "backup_node") then
+		require("luci.passwall.failover").reconcile(cursor, "passwall", section)
+	end
 	assert(cursor:commit("passwall"))
 end
 

@@ -2,3 +2,7 @@
 <% if self.map.passwall_conflict then %>
 <div class="alert-message warning"><%=pcdata(self.map.errmessage)%></div>
 <% end %>
+<div role="status" class="alert-message warning" data-passwall-pending="<%=self.map.config%>"<% if not require("luci.passwall.config_transaction").pending(self.map.config) then %> hidden<% end %>>
+	<%:Changes saved but not yet applied. Use Save & Apply to activate the saved settings.%>
+</div>
+<script>if (window.L) L.require('preload.passwall-pending');</script>
