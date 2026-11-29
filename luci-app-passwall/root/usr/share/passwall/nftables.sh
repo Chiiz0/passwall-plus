@@ -1191,6 +1191,31 @@ set_tproxy_sysctl() {
 	done
 }
 
+add_local_dns_redirect() {
+	[ -n "$NODE" ] && [ -n "$DNS_REDIRECT_PORT" ] || return 0
+	local family=ip dnsmasq_uid
+	set -- $(local_dns_upstream "$NODE_DNS_UPSTREAM")
+	if [ "$#" = 3 ]; then
+		[ "$1" != 6 ] || family=ip6
+		nft "add rule $NFTABLE_NAME PSW_NODE_OUTPUT oif lo $family daddr $2 $3 dport 53 counter return"
+		# dnsmasq can open upstream sockets after dropping the worker group.
+		if [ -n "$LOCALHOST_TCP_PROXY_MODE" ] || [ -n "$LOCALHOST_UDP_PROXY_MODE" ]; then
+			dnsmasq_uid=$(id -u dnsmasq 2>/dev/null) || dnsmasq_uid=""
+			case "$dnsmasq_uid" in ''|0|*[!0-9]*) ;; *)
+				nft "add rule $NFTABLE_NAME nat_output meta skuid $dnsmasq_uid oif lo $family daddr $2 $3 dport 53 counter return"
+			;; esac
+		fi
+	fi
+	# Workers need the node resolver even when only LAN clients use the proxy.
+	# SmartDNS marks its own direct upstream sockets with 255.
+	nft "add rule $NFTABLE_NAME PSW_NODE_OUTPUT oif lo ip daddr 127.0.0.1 meta mark & 0xff != 0xff meta l4proto { tcp, udp } th dport 53 counter redirect to :$DNS_REDIRECT_PORT"
+	nft "add rule $NFTABLE_NAME PSW_NODE_OUTPUT oif lo ip6 daddr ::1 meta mark & 0xff != 0xff meta l4proto { tcp, udp } th dport 53 counter redirect to :$DNS_REDIRECT_PORT"
+	if [ -n "$LOCALHOST_TCP_PROXY_MODE" ] || [ -n "$LOCALHOST_UDP_PROXY_MODE" ]; then
+		nft "add rule $NFTABLE_NAME nat_output meta mark & 0xff != 0xff oif lo udp dport 53 counter redirect to :$DNS_REDIRECT_PORT comment \"PSW_DNS\""
+		nft "add rule $NFTABLE_NAME nat_output meta mark & 0xff != 0xff oif lo tcp dport 53 counter redirect to :$DNS_REDIRECT_PORT comment \"PSW_DNS\""
+	fi
+}
+
 add_firewall_rule() {
 	echolog "开始加载 nftables 防火墙规则..."
 	gen_nft_tables
@@ -1542,14 +1567,7 @@ add_firewall_rule() {
 			fi
 		}
 
-		if [ -n "$NODE" ] && ([ -n "${LOCALHOST_TCP_PROXY_MODE}" ] || [ -n "${LOCALHOST_UDP_PROXY_MODE}" ]); then
-			[ -n "$DNS_REDIRECT_PORT" ] && {
-				nft "add rule $NFTABLE_NAME PSW_NODE_OUTPUT oif lo ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 counter redirect to :$DNS_REDIRECT_PORT"
-				nft "add rule $NFTABLE_NAME PSW_NODE_OUTPUT oif lo ip6 daddr ::1 meta l4proto { tcp, udp } th dport 53 counter redirect to :$DNS_REDIRECT_PORT"
-				nft "add rule $NFTABLE_NAME nat_output meta l4proto udp oif lo udp dport 53 counter redirect to :$DNS_REDIRECT_PORT comment \"PSW_DNS\""
-				nft "add rule $NFTABLE_NAME nat_output meta l4proto tcp oif lo tcp dport 53 counter redirect to :$DNS_REDIRECT_PORT comment \"PSW_DNS\""
-			}
-		fi
+		add_local_dns_redirect
 
 		[ -n "${LOCALHOST_TCP_PROXY_MODE}" ] || [ -n "${LOCALHOST_UDP_PROXY_MODE}" ] && {
 			[ "$TCP_PROXY_DROP_PORTS" != "disable" ] && {

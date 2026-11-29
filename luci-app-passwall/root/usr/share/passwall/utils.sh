@@ -365,6 +365,19 @@ format_dns() {
 	esac
 }
 
+# Return the family, numeric address and transport only when the selected
+# direct DNS upstream is a local port 53 listener. ip canonicalizes IPv6 too.
+local_dns_upstream() {
+	local endpoint="$1" proto=udp family=4 addr
+	case "$endpoint" in tcp://*) endpoint=${endpoint#tcp://}; proto=tcp ;; esac
+	endpoint=$(normalize_dns "$endpoint" 53)
+	[ "${endpoint##*#}" = 53 ] || return 0
+	addr=${endpoint%#*}
+	case "$addr" in ''|*[!0-9a-fA-F:.]*) return 0 ;; *:*) family=6 ;; esac
+	ip "-$family" route get "$addr" 2>/dev/null | awk -v family="$family" -v proto="$proto" \
+		'$1 == "local" && / dev lo( |$)/ { print family, $2, proto; exit }'
+}
+
 check_port_exists() {
 	local port=$1
 	local protocol=$2
@@ -508,14 +521,7 @@ get_process_start_time() {
 }
 
 run_as_direct_gid() {
-	local command="exec" arg
-	for arg in "$@"; do command="$command $(shell_quote "$arg")"; done
-	PASSWALL_GID_COMMAND="$command" lua -e '
-		local nixio = require "nixio"
-		if not nixio.setgid(9911) then os.exit(1) end
-		nixio.exec("/bin/sh", "-c", os.getenv("PASSWALL_GID_COMMAND"))
-		os.exit(127)
-	'
+	lua "$APP_PATH/direct_worker.lua" "$DIRECT_GID" "$@"
 }
 
 ln_run() {
@@ -543,11 +549,13 @@ ln_run() {
 
 	# Grant upstream access only to the network workers. Configuration generation
 	# and ubus calls retain root's primary group and normal OpenWrt ACL identity.
+	set -- "$file_func" "$@"
 	if [ -s /tmp/passwall_switch_guard ] || [ "$PROBE_WORKER" = 1 ]; then
-		run_as_direct_gid "$file_func" "$@" >"$output" 2>&1 &
-	else
-		"$file_func" "$@" >"$output" 2>&1 &
+		set -- lua "$APP_PATH/direct_worker.lua" "$DIRECT_GID" "$@"
 	fi
+	# Background an executable. A redirected ash function keeps copies of the
+	# caller's stdout/stderr open and can prevent apk post-upgrade from finishing.
+	"$@" </dev/null >"$output" 2>&1 &
 	local pid=$!
 
 	[ "$NO_REC_PROCESS" = "1" ] && return
@@ -555,7 +563,8 @@ ln_run() {
 	local arg
 	{
 		printf '%s\n' "$pid" "$(get_process_start_time "$pid")"
-		printf '%s' "$(shell_quote "$file_func")"
+		printf '%s' "$(shell_quote "$1")"
+		shift
 		for arg in "$@"; do
 			printf ' %s' "$(shell_quote "$arg")"
 		done
@@ -567,9 +576,12 @@ ln_run() {
 # example the OpenVPN pre-proxy). The record was shell-quoted by ln_run.
 ensure_recorded_process() {
 	local file="$1" pid started cmd
-	{ read -r pid; read -r started; read -r cmd; } < "$file" || return 1
+	{ read -r pid; read -r started; } < "$file" || return 1
 	[ -n "$started" ] && [ "$(get_process_start_time "$pid")" = "$started" ] && return 0
-	run_as_direct_gid /bin/sh -c "exec $cmd" </dev/null >/dev/null 2>&1 &
+	cmd=$(sed '1,2d' "$file")
+	[ -n "$cmd" ] || return 1
+	# Probe records from earlier versions lack the GID launcher.
+	lua "$APP_PATH/direct_worker.lua" "$DIRECT_GID" /bin/sh -c "exec $cmd" </dev/null >/dev/null 2>&1 &
 	pid=$!
 	printf '%s\n' "$pid" "$(get_process_start_time "$pid")" "$cmd" > "$file"
 }

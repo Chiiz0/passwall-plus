@@ -1211,6 +1211,10 @@ start_dns() {
 		;;
 	esac
 
+	# Keep the real upstream before LOCAL_DNS is consumed by the firewall.
+	# TCP mode can use a ChinaDNS bridge on a different local port.
+	NODE_DNS_UPSTREAM=$china_ng_local_dns
+
 	# 追加直连DNS到iptables/nftables
 	add_default_port() {
 		[ -z "$1" ] && echo "" || echo "$1" | awk -F',' '{for(i=1;i<=NF;i++){if($i !~ /#/) $i=$i"#53";} print $0;}' OFS=','

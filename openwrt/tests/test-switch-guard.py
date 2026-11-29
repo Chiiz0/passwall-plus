@@ -22,7 +22,9 @@ ssh = ["ssh", "-p", str(ssh_port), "-o", "BatchMode=yes", "-o",
 
 
 def guest(script, check=True):
-    return subprocess.run(ssh + ["/bin/sh"], input="set -e\n" + script,
+    # ash exempts a negated command from errexit, even if it unexpectedly succeeds.
+    setup = 'set -e\nexpect_failure() { if "$@"; then echo "Unexpected success: $*" >&2; return 1; fi; }\n'
+    return subprocess.run(ssh + ["/bin/sh"], input=setup + script,
                           text=True, capture_output=True, check=check, timeout=300)
 
 
@@ -148,18 +150,18 @@ holder=$!
 trap 'kill "$holder" 2>/dev/null || true' EXIT
 for i in $(seq 1 10); do [ ! -e /tmp/native-lock-ready ] || break; sleep 1; done
 test -e /tmp/native-lock-ready
-! switch_restore_config
+expect_failure switch_restore_config
 test "$(uci get passwall.@global[0].probe_lock_case)" = candidate
 kill "$holder"
 wait "$holder" 2>/dev/null || true
 trap - EXIT
 uci set passwall.@global[0].probe_lock_case=edited
 uci commit passwall
-! switch_restore_config
+expect_failure switch_restore_config
 test "$(uci get passwall.@global[0].probe_lock_case)" = edited
 switch_capture
 switch_restore_config
-! uci -q get passwall.@global[0].probe_lock_case
+expect_failure uci -q get passwall.@global[0].probe_lock_case
 rm -rf "$SWITCH_SAVE"
 rm /tmp/native-lock-ready
 ''')
@@ -213,6 +215,41 @@ PASSWALL_TEST_DNS_UID=$(id -u dnsmasq) lua -e '
 ''')
     print("PASS: domain node bootstraps through PassWall DNS and verifies its TLS name before release", flush=True)
 
+    requests = upstream.nodes["good_a"].requests
+    guest("""
+uci set passwall.@global[0].localhost_proxy=0
+uci commit passwall
+/etc/init.d/passwall restart
+fw4 reload
+. /usr/share/passwall/utils.sh
+nslookup -type=A node.guard.example.net 127.0.0.1 2>&1 | grep -q REFUSED
+run_as_direct_gid nslookup -type=A node.guard.example.net 127.0.0.1 | grep -Fq 'Address: 10.77.0.2'
+/usr/libexec/passwall-guard-check active
+""")
+    ready()
+    assert upstream.nodes["good_a"].requests > requests
+    probe(False)
+    print("PASS: LAN-only proxy verifies domain node with system DNS refusing after fw4 reload", flush=True)
+
+    requests = upstream.nodes["good_a"].requests
+    guest("""
+uci add_list dhcp.@dnsmasq[0].server=127.0.0.1#10535
+uci commit dhcp
+/etc/init.d/dnsmasq restart
+uci set passwall.@global[0].direct_dns_mode=tcp
+uci set passwall.@global[0].direct_dns=127.0.0.1:53
+uci commit passwall
+/etc/init.d/passwall restart
+nft -n list chain inet passwall PSW_NODE_OUTPUT | grep -Eq 'ip daddr 127[.]0[.]0[.]1 tcp dport 53 counter packets [1-9][0-9]* bytes [0-9]+ return'
+fw4 reload
+. /usr/share/passwall/utils.sh
+run_as_direct_gid nslookup -type=A node.guard.example.net 127.0.0.1 | grep -Fq 'Address: 10.77.0.2'
+/usr/libexec/passwall-guard-check active
+""")
+    ready()
+    assert upstream.nodes["good_a"].requests > requests
+    print("PASS: local TCP DNS upstream answers the domain node without looping into PassWall", flush=True)
+
     # Failure after installation must preserve the previous live proxy and undo
     # the temporary barrier. Fault is scoped to this caller, not the watchdog.
     guest('''
@@ -224,7 +261,7 @@ exec /sbin/fw4 "$@"
 SH
 chmod +x /tmp/guard-fault/fw4
 pgrep -f '^/tmp/etc/passwall/bin/xray ' > /tmp/guard-old-pids
-! PATH=/tmp/guard-fault:$PATH /etc/init.d/passwall restart
+PATH=/tmp/guard-fault:$PATH expect_failure /etc/init.d/passwall restart
 while read -r pid; do kill -0 "$pid"; done < /tmp/guard-old-pids
 test ! -e /tmp/passwall_switch_guard
 test "$(cat /tmp/passwall_switch/result)" = cancelled
@@ -281,7 +318,7 @@ test "$(cat /tmp/passwall_switch/request)" = "$request"
     guest("/etc/init.d/passwall stop\n/etc/init.d/passwall reload\ntouch /tmp/release-xray\nsleep 5\n"
           "test \"$(cat /tmp/passwall_switch/result)\" = stopped\n"
           "test ! -e /tmp/passwall_switch_guard\n"
-          "! pgrep -f '^/tmp/etc/passwall/bin/xray '\n"
+          "expect_failure pgrep -f '^/tmp/etc/passwall/bin/xray '\n"
           "uci delete passwall.@global_app[0].xray_file\nuci commit passwall\n")
     probe(False)
     print("PASS: explicit stop cancels delayed startup and prevents resurrection", flush=True)
@@ -296,7 +333,7 @@ test "$(cat /tmp/passwall_switch/request)" = "$request"
     guest('''
 sha256sum /usr/bin/xray > /tmp/original-core.sha
 printf '#!/bin/sh\nexit 1\n' > /tmp/bad-core
-! /etc/init.d/passwall update_core /tmp/bad-core /usr/bin/xray
+expect_failure /etc/init.d/passwall update_core /tmp/bad-core /usr/bin/xray
 sha256sum -c /tmp/original-core.sha
 test ! -e /etc/passwall/.switch/core-update
 test ! -e /usr/bin/xray.passwall-previous
@@ -321,10 +358,10 @@ cat > /tmp/guard-fault/nft <<'SH'
 exec /usr/sbin/nft "$@"
 SH
 chmod +x /tmp/guard-fault/nft
-! PATH=/tmp/guard-fault:$PATH switch_guard_end
+PATH=/tmp/guard-fault:$PATH expect_failure switch_guard_end
 test -s /tmp/passwall_switch_guard
 nft list table inet passwall_switch >/dev/null
-! PATH=/tmp/guard-fault:$PATH /etc/init.d/passwall stop
+PATH=/tmp/guard-fault:$PATH expect_failure /etc/init.d/passwall stop
 ''')
     wait_for("test ! -e /tmp/passwall_switch_guard\ntest \"$(cat /tmp/passwall_switch/result)\" = stopped\n")
     guest('''
@@ -334,15 +371,18 @@ rm /tmp/guard-fault/nft
 switch_guard_begin
 rm /tmp/passwall_switch_guard
 /etc/init.d/passwall stop
-! nft list tables | grep -q 'table inet passwall_switch'
+tables=$(nft list tables)
+expect_failure grep -Fxq 'table inet passwall_switch' <<EOF
+$tables
+EOF
 ''')
     probe(False)
     print("PASS: query failure retains ownership; stop clears orphaned barrier", flush=True)
 
     guest("rm -rf /etc/passwall/.switch\nuci set passwall.@global[0].node=bad_b\nuci commit passwall\n"
-          "! /etc/init.d/passwall restart\ntest -s /tmp/passwall_switch_guard\n")
+          "expect_failure /etc/init.d/passwall restart\ntest -s /tmp/passwall_switch_guard\n")
     probe(True)
-    guest("fw4 reload\nnft list table inet passwall_switch >/dev/null\n! ping -c 1 -W 1 10.77.0.2\n")
+    guest("fw4 reload\nnft list table inet passwall_switch >/dev/null\nexpect_failure ping -c 1 -W 1 10.77.0.2\n")
     probe(True)
     upstream.nodes["bad_b"].enabled = True
     ready(node="bad_b")

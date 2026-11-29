@@ -191,6 +191,8 @@ nohup /etc/init.d/passwall restart >/tmp/management-restored.log 2>&1 </dev/null
 ''')
         wait_for(router_port, 'test "$(cat /tmp/passwall_switch/result)" = ready\ntest ! -e /tmp/passwall_switch_guard', timeout=100)
         access('verified node restored')
+        client(f"curl --noproxy '*' -kIfsS --connect-timeout 3 --max-time 5 {endpoint}")
+        print('PASS: bound LAN client can reach the HTTPS endpoint again', flush=True)
 finally:
     try:
         if backed_up:

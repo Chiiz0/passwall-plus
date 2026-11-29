@@ -111,7 +111,8 @@ test "$(uci -q get firewall.passwall_plus_reject_ipv6.target)" = 'REJECT'
 test "$(uci -q get passwall.@global[0].reject_ipv6)" = '1'
 test "$(sysctl -n net.ipv6.conf.all.disable_ipv6)" = '1'
 test "$(sysctl -n net.ipv6.conf.default.disable_ipv6)" = '1'
-! ip -6 address show scope global | grep -q inet6
+global_v6=$(ip -6 -o address show scope global)
+test -z "$global_v6"
 
 ip link show eth0 >/dev/null
 ip link show eth1 >/dev/null
@@ -232,7 +233,10 @@ for page in overview openvpn settings node_config/qemu_vpn acl_config/qemu_devic
 	grep -q "$control" /tmp/passwall-qemu-form.html
 	grep -q 'ez-sidebar' /tmp/passwall-qemu-form.html
 	grep -q 'menu-ezwrt' /tmp/passwall-qemu-form.html
-	! grep -q 'media_error' /tmp/passwall-qemu-form.html
+	if grep -q 'media_error' /tmp/passwall-qemu-form.html; then
+		echo "error: LuCI reported a media error on $page" >&2
+		exit 1
+	fi
 	printf 'LuCI form passed: %s\n' "$page"
 done
 status=$(curl --max-time 15 --silent --show-error --output /tmp/passwall-plus-status.json --write-out '%{http_code}' \
@@ -268,7 +272,10 @@ unset session
 set -x
 
 # An unreachable global tunnel stays protected and independently supervised.
-! /etc/init.d/passwall restart
+if /etc/init.d/passwall restart; then
+	echo 'error: restart reported success with an unreachable OpenVPN node' >&2
+	exit 1
+fi
 . /usr/share/passwall/utils.sh
 test "$(get_cache_var GLOBAL_OPENVPN)" = 1
 test "$(get_cache_var ENABLED_DEFAULT_ACL)" = 0
@@ -328,6 +335,7 @@ echo 'PassWall Plus QEMU firmware checks passed'
 EOF
 
 # Exercise the installed writer lock and HTTP endpoints before packet fixtures.
+ssh "${SSH_OPTIONS[@]}" root@127.0.0.1 /bin/sh -s < "${OPENWRT_DIR}/tests/test-worker-launch.sh"
 ssh "${SSH_OPTIONS[@]}" root@127.0.0.1 lua - < "${OPENWRT_DIR}/tests/test-config-transaction.lua"
 python3 "${OPENWRT_DIR}/tests/test-config-http.py" --ssh-port "${SSH_PORT}"
 python3 "${OPENWRT_DIR}/tests/test-http-security.py" --ssh-port "${SSH_PORT}"

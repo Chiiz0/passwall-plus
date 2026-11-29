@@ -98,6 +98,12 @@ bash openwrt/scripts/check.sh
 
 固件发布流程还会在 QEMU 中启动 OpenWrt，用独立 LAN 客户端检查 DHCP 和管理页面，并以实际网络流量验证 nftables/IPv4 切换保护及 OpenVPN 隧道。[固件验证流程](.github/workflows/build-firmware.yml)
 
+| 严重故障 | 回归测试怎样判断恢复成功 |
+| --- | --- |
+| 域名节点解析失败，整个 LAN 持续阻断（[#1](https://github.com/Chiiz0/passwall-plus/issues/1)） | 系统 DNS 返回 `REFUSED` 时，分别开启和关闭本机代理，检查节点能解析域名、使用配置的 TLS 名称完成 HTTPS 请求并解除保护。仅代理 LAN 时还检查防火墙重载后的实际转发，以及直连 DNS 指向本机 TCP 53 端口时上游查询能否正常返回。[双后端规则测试](openwrt/tests/test-node-dns.py) · [QEMU 流量测试](openwrt/tests/test-switch-guard.py) |
+| 升级钩子返回后，后台进程仍占用 apk 的输出管道（[#2](https://github.com/Chiiz0/passwall-plus/issues/2)） | 工作进程仍在运行时，两条管道都应收到 EOF。监控重启或主节点探测重启后，记录的 PID 应指向实际工作进程，运行组和参数均应正确。[后台进程测试](openwrt/tests/test-worker-launch.sh) |
+| 节点故障时设备失去租约，管理员也无法登录 | 从独立 LAN 客户端重新获取和续租 DHCP 地址，再用 LAN IP 打开 LuCI。持续阻断时还要验证客户端无法绕行 WAN。[管理访问测试](openwrt/tests/test-management-access.py) |
+
 反馈故障时，请附上 OpenWrt 版本、设备架构、PassWall Plus 及核心版本、复现步骤和脱敏日志。[报告问题或提出功能建议](https://github.com/Chiiz0/passwall-plus/issues/new/choose)
 
 ## 上游与许可

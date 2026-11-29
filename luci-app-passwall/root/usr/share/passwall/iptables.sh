@@ -1085,6 +1085,42 @@ set_tproxy_sysctl() {
 	done
 }
 
+add_local_dns_redirect() {
+	[ -n "$NODE" ] && [ -n "$DNS_REDIRECT_PORT" ] || return 0
+	local proto ipt_upstream="$ipt_n" dnsmasq_uid
+	local router_dns=""
+	if [ -n "$LOCALHOST_TCP_PROXY_MODE" ] || [ -n "$LOCALHOST_UDP_PROXY_MODE" ]; then
+		router_dns=1
+		# Keep the upstream exception ahead of REDIRECT across iptables-restore.
+		local ipt
+		for ipt in "$ipt_n" "$ip6t_n"; do
+			$ipt -N PSW_DNS_OUTPUT
+			$ipt -A OUTPUT -o lo -j PSW_DNS_OUTPUT
+		done
+	fi
+	set -- $(local_dns_upstream "$NODE_DNS_UPSTREAM")
+	if [ "$#" = 3 ]; then
+		[ "$1" != 6 ] || ipt_upstream="$ip6t_n"
+		$ipt_upstream -A PSW_NODE_OUTPUT -o lo -d "$2" -p "$3" --dport 53 -j RETURN
+		# dnsmasq can open upstream sockets after dropping the worker group.
+		if [ -n "$router_dns" ]; then
+			dnsmasq_uid=$(id -u dnsmasq 2>/dev/null) || dnsmasq_uid=""
+			case "$dnsmasq_uid" in ''|0|*[!0-9]*) ;; *)
+				$ipt_upstream -A PSW_DNS_OUTPUT -m owner --uid-owner "$dnsmasq_uid" -d "$2" -p "$3" --dport 53 -j RETURN
+			;; esac
+		fi
+	fi
+	for proto in udp tcp; do
+		# Workers need the node resolver even when only LAN clients use the proxy.
+		$ipt_n -A PSW_NODE_OUTPUT -o lo -d 127.0.0.1 -p "$proto" --dport 53 -m mark ! --mark 0xff/0xff -j REDIRECT --to-ports "$DNS_REDIRECT_PORT"
+		$ip6t_n -A PSW_NODE_OUTPUT -o lo -d ::1 -p "$proto" --dport 53 -m mark ! --mark 0xff/0xff -j REDIRECT --to-ports "$DNS_REDIRECT_PORT" 2>/dev/null
+		if [ -n "$router_dns" ]; then
+			$ipt_n -A PSW_DNS_OUTPUT -m mark ! --mark 0xff/0xff -p "$proto" --dport 53 -j REDIRECT --to-ports "$DNS_REDIRECT_PORT"
+			$ip6t_n -A PSW_DNS_OUTPUT -m mark ! --mark 0xff/0xff -p "$proto" --dport 53 -j REDIRECT --to-ports "$DNS_REDIRECT_PORT" 2>/dev/null
+		fi
+	done
+}
+
 add_firewall_rule() {
 	echolog "开始加载 iptables 防火墙规则..."
 	set_tproxy_sysctl
@@ -1431,17 +1467,7 @@ add_firewall_rule() {
 			fi
 		}
 
-		if [ -n "$NODE" ] && ([ -n "${LOCALHOST_TCP_PROXY_MODE}" ] || [ -n "${LOCALHOST_UDP_PROXY_MODE}" ]); then
-			[ -n "$DNS_REDIRECT_PORT" ] && {
-				local proto
-				for proto in udp tcp; do
-					$ipt_n -A PSW_NODE_OUTPUT -o lo -d 127.0.0.1 -p "$proto" --dport 53 -j REDIRECT --to-ports "$DNS_REDIRECT_PORT"
-					$ip6t_n -A PSW_NODE_OUTPUT -o lo -d ::1 -p "$proto" --dport 53 -j REDIRECT --to-ports "$DNS_REDIRECT_PORT" 2>/dev/null
-					$ipt_n -A OUTPUT $(comment "PSW_DNS") -p "$proto" -o lo --dport 53 -j REDIRECT --to-ports "$DNS_REDIRECT_PORT"
-					$ip6t_n -A OUTPUT $(comment "PSW_DNS") -p "$proto" -o lo --dport 53 -j REDIRECT --to-ports "$DNS_REDIRECT_PORT" 2>/dev/null
-				done
-			}
-		fi
+		add_local_dns_redirect
 
 		[ -n "${LOCALHOST_TCP_PROXY_MODE}" ] || [ -n "${LOCALHOST_UDP_PROXY_MODE}" ] && {
 			[ "$TCP_PROXY_DROP_PORTS" != "disable" ] && {
@@ -1660,7 +1686,7 @@ del_firewall_rule() {
 				$ipt -D $chain $index 2>/dev/null
 			done
 		done
-		for chain in "PSW" "PSW_OUTPUT" "PSW_NODE_OUTPUT" "PSW_DIVERT" "PSW_DNS" "PSW_RULE" "PSW_DEVICE_GUARD" "PSW_OPENVPN_DNS" "PSW_OPENVPN_DNS_OUT" "PSW_OPENVPN_OUTPUT"; do
+		for chain in "PSW" "PSW_OUTPUT" "PSW_NODE_OUTPUT" "PSW_DNS_OUTPUT" "PSW_DIVERT" "PSW_DNS" "PSW_RULE" "PSW_DEVICE_GUARD" "PSW_OPENVPN_DNS" "PSW_OPENVPN_DNS_OUT" "PSW_OPENVPN_OUTPUT"; do
 			$ipt -F $chain 2>/dev/null
 			$ipt -X $chain 2>/dev/null
 		done
