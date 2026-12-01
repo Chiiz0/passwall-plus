@@ -12,8 +12,8 @@ m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp)
     pins=m.assignments(ROOT/'openwrt/versions.env')
-    for package in m.PACKAGES:
-        v=m.assignments(ROOT/package/'Makefile')
+    for package, recipe in m.PACKAGES.items():
+        v=m.assignments(ROOT/recipe)
         names=[package]+(['luci-i18n-passwall-zh-cn'] if package=='luci-app-passwall' else [])
         for name in names: (d/f"{name}-{v['PKG_VERSION']}-r{v['PKG_RELEASE']}.apk").write_bytes(b'fixture')
     prefix=f"openwrt-{pins['OPENWRT_VERSION']}-x86-64-generic-"
@@ -21,7 +21,9 @@ with tempfile.TemporaryDirectory() as tmp:
         for efi in ('','-efi'): (d/f'{prefix}{fs}-combined{efi}.img.gz').write_bytes(b'image')
     for efi in ('','-efi'): (d/f'{prefix}ext4-combined{efi}.vmdk').write_bytes(b'vmware')
     for name in ('build-info.txt','packages.manifest'): (d/name).write_text('fixture')
-    result=m.create(d);assert len(result['packages'])==4 and len(result['assets'])==12
+    result=m.create(d);assert len(result['packages'])==5 and len(result['assets'])==13
+    for key in ('SDK_SHA256', 'IMAGEBUILDER_SHA256'):
+        assert len(result['pins'][key]) == 64 and result['pins'][key] == pins[key]
     empty=d/result['packages'][0]['filename']; empty.write_bytes(b'')
     try: m.create(d)
     except ValueError: pass

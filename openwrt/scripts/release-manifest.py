@@ -9,7 +9,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGES = ('luci-app-passwall', 'luci-app-passwall-ezcnet', 'luci-theme-ezwrt')
+PACKAGES = {name: Path(name) / 'Makefile' for name in
+            ('luci-app-passwall', 'luci-app-passwall-ezcnet', 'luci-theme-ezwrt')}
+PACKAGES['chinadns-ng'] = Path('openwrt/chinadns-ng/package.mk')
 
 def digest(path):
     result = hashlib.sha256()
@@ -19,13 +21,22 @@ def digest(path):
     return result.hexdigest()
 
 def assignments(path):
-    return dict(re.findall(r'^([A-Z_]+)(?::=|=)(.*)$', path.read_text(), re.M))
+    return dict(re.findall(r'^([A-Z][A-Z0-9_]*)(?::=|=)(.*)$', path.read_text(), re.M))
 
 def create(directory, root=ROOT):
     pins = assignments(root / 'openwrt/versions.env')
     packages = []
-    for name in PACKAGES:
-        values = assignments(root / name / 'Makefile')
+    for name, recipe in PACKAGES.items():
+        values = assignments(root / recipe)
+        if name == 'chinadns-ng':
+            pins['CHINADNS_SOURCE_REVISION'] = values['SOURCE_REVISION']
+            pins['CHINADNS_SOURCE_SHA256'] = values['PKG_HASH']
+            pins['CHINADNS_ZIG_VERSION'] = values['ZIG_VERSION']
+            pins['CHINADNS_WOLFSSL_VERSION'] = values['WOLFSSL_VERSION']
+            pins['CHINADNS_ZIG_X86_64_SHA256'] = values['ZIG_HASH']
+            pins['CHINADNS_ZIG_AARCH64_SHA256'] = values['ZIG_ARM_HASH']
+            pins['CHINADNS_WOLFSSL_SHA256'] = values['WOLFSSL_HASH']
+            pins['CHINADNS_PATCH_SHA256'] = digest(root / recipe.parent / 'patches/100-backoff.patch')
         version = f"{values['PKG_VERSION']}-r{values['PKG_RELEASE']}"
         names = [name]
         if name == 'luci-app-passwall':

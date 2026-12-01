@@ -58,6 +58,8 @@ PassWall Plus 是基于 PassWall 的 OpenWrt 路由插件，让同一局域网�
 
 Plus 沿用上游包名 `luci-app-passwall` 和配置路径 `/etc/config/passwall`。在线更新从本仓库获取主程序和中文包，按插件版本判断是否更新。Xray、Sing-box 等核心使用各自的上游版本。
 
+已有 x86/64 EzWrt 安装要修复 DNS 上游拒绝 TCP 时的高频重连，需要同时更新 PassWall Plus 至 `26.11.11-r7` 或更高版本，并安装本项目构建的 `chinadns-ng-2025.08.09-r2`。组件更新页只更新主程序和中文包。ChinaDNS-NG 软件包的构建、校验和加载方法见[固件构建指南](openwrt/README.md)。
+
 升级前可在「全局出口 → 维护」导出插件备份。LuCI 恢复要求备份与目标的主程序版本相同，包修订号（`-rN`）可以不同。备份可能含订阅凭据和 VPN 私钥，请妥善保管。
 
 ## EzCNet 远程管理

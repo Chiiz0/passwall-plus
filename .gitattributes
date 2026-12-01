@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# A blank context line in a unified diff begins with a single space.
+openwrt/chinadns-ng/patches/*.patch whitespace=-blank-at-eol

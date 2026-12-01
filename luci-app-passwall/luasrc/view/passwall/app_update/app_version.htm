@@ -374,6 +374,9 @@ local com = self.com
 		<span class="app-version-sub"><span class="com_version" key="<%=k%>"><%=translate("Null")%></span></span>
 	</label>
 	<div class="cbi-value-field">
+		<% local notice = api.managed_core_update_notice(k); if notice then %>
+		<span><%=pcdata(notice)%> <a href="https://github.com/Chiiz0/passwall-plus/releases" target="_blank" rel="noopener noreferrer"><%:Releases%></a></span>
+		<% else %>
 		<div class="app-update-actions">
 			<input class="btn cbi-button cbi-button-apply" type="button" id="_<%=k%>-check_btn" data-update-app="<%=k%>"
 				onclick="onBtnClick(this,'<%=k%>');" value="<%:Check update%>" />
@@ -381,6 +384,7 @@ local com = self.com
 				onclick="doUpdate(this,'<%=k%>');" value="<%:Force update%>" style="display:none"/>
 			<span id="_<%=k%>-check_btn-detail"></span>
 		</div>
+		<% end %>
 	</div>
 </div>
 <%end%>

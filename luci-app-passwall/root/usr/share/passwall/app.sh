@@ -345,6 +345,12 @@ run_chinadns_ng() {
 	_extra_param="${_extra_param} -FILTER_HTTPS ${_filter_https} -LOG_FILE ${_LOG_FILE}"
 
 	lua $APP_PATH/helper_chinadns_add.lua ${_extra_param} > ${_CONF_FILE}
+	# Global and ACL ChinaDNS instances use the same direct resolver. Its bare
+	# address follows the query transport, including TCP for local upstreams.
+	case "$_dns_local" in
+		*://*) ;;
+		*) CHINADNS_AUTO_UPSTREAM=$_dns_local ;;
+	esac
 	ln_run "$(first_type chinadns-ng)" chinadns-ng "${_LOG_FILE}" -C ${_CONF_FILE}
 }
 
@@ -1169,9 +1175,9 @@ get_direct_dns_mode() {
 start_dns() {
 	echolog "DNS域名解析："
 
-	local china_ng_local_dns="${LOCAL_DNS}"
 	local v2ray_local_dns
 	local direct_dns_mode=$(get_direct_dns_mode)
+	local china_ng_local_dns=$(chinadns_direct_upstream "$direct_dns_mode" "$LOCAL_DNS")
 
 	#获取访问控制节点所使用的DNS分流模式
 	local ACL_RULE_DNSMASQ=0
@@ -1185,14 +1191,12 @@ start_dns() {
 
 	case "$direct_dns_mode" in
 		udp)
-			LOCAL_DNS=$(normalize_dns "$(config_n_get @global[0] direct_dns 223.5.5.5:53)")
+			LOCAL_DNS=${china_ng_local_dns#udp://}
 			set_cache_var "LOCAL_DNS" "$LOCAL_DNS"
-			china_ng_local_dns=${LOCAL_DNS}
 			v2ray_local_dns="direct_dns_udp_server=${LOCAL_DNS}"
 		;;
 		tcp)
-			local DIRECT_DNS=$(normalize_dns "$(config_n_get @global[0] direct_dns 223.5.5.5:53)")
-			china_ng_local_dns="tcp://${DIRECT_DNS}"
+			local DIRECT_DNS=${china_ng_local_dns#tcp://}
 			v2ray_local_dns="direct_dns_tcp_server=${DIRECT_DNS}"
 
 			# ChinaDNS-NG and SmartDNS can query TCP upstreams directly.
@@ -1759,16 +1763,7 @@ acl_app() {
 								chinadns_port=$(expr $chinadns_port + 1)
 								_china_ng_listen="127.0.0.1#${chinadns_port},::1#${chinadns_port}"
 
-								_chinadns_local_dns="${LOCAL_DNS}"
-								_direct_dns_mode=$(get_direct_dns_mode)
-								case "${_direct_dns_mode}" in
-									udp)
-										_chinadns_local_dns=$(normalize_dns "$(config_n_get @global[0] direct_dns 223.5.5.5:53)")
-									;;
-									tcp)
-										_chinadns_local_dns="tcp://$(normalize_dns "$(config_n_get @global[0] direct_dns 223.5.5.5:53)")"
-									;;
-								esac
+								_chinadns_local_dns=$(chinadns_direct_upstream "$(get_direct_dns_mode)" "$LOCAL_DNS")
 
 								run_chinadns_ng \
 									_flag="$sid" \
@@ -1872,7 +1867,7 @@ acl_app() {
 			}
 			unset enabled sid remarks sources interface bind_enable bind_mac bind_ip bind_hostname openvpn_allow_lan tcp_no_redir_ports udp_no_redir_ports use_global_config node use_direct_list use_proxy_list use_block_list use_gfw_list chn_list tcp_proxy_mode udp_proxy_mode filter_proxy_ipv6 dns_mode remote_dns v2ray_dns_mode remote_dns_doh remote_dns_client_ip
 			unset _ip _mac _iprange _ipset _ip_or_mac source_list node_port config_file _extra_param dns_cache_key log loglevel log_chinadns_ng
-			unset _china_ng_listen _chinadns_local_dns _direct_dns_mode chinadns_ng_default_tag dnsmasq_filter_proxy_ipv6 remote_fakedns force_https_soa use_fakedns remote_rewrite_ttl dns_shunt use_default_dns
+			unset _china_ng_listen _chinadns_local_dns chinadns_ng_default_tag dnsmasq_filter_proxy_ipv6 remote_fakedns force_https_soa use_fakedns remote_rewrite_ttl dns_shunt use_default_dns
 		done
 		unset socks_port redir_port dns_port dnsmasq_port chinadns_port
 		[ -n "${has_enabled}" ] || {

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Check node bootstrap and ordinary router DNS independently on both backends."""
 import subprocess
+import tempfile
 from pathlib import Path
 
 scripts = Path(__file__).resolve().parents[2] / 'luci-app-passwall/root/usr/share/passwall'
 utils = (scripts / 'utils.sh').read_text().replace('. /lib/functions/network.sh', '')
 
 
-def rules(backend, tcp='', udp='', port='11537', upstream='', dnsmasq_uid='453'):
+def rules(backend, tcp='', udp='', port='11537', upstream='', dnsmasq_uid='453', china_auto=''):
     shell = '''
 uci() { :; }
 lsmod() { :; }
@@ -24,15 +25,47 @@ nft() { echo "$*"; }
 ipt_n="echo IPv4"
 ip6t_n="echo IPv6"
 NODE=domain_node
+ENABLED_DEFAULT_ACL=1
 add_local_dns_redirect
+add_chinadns_auto_tcp_exception
 '''
     result = subprocess.run(['/bin/sh', '-c', utils + shell, 'test', str(scripts / (backend + '.sh'))],
                             env=dict(LOCALHOST_TCP_PROXY_MODE=tcp, LOCALHOST_UDP_PROXY_MODE=udp,
-                                     DNS_REDIRECT_PORT=port, NODE_DNS_UPSTREAM=upstream, DNSMASQ_UID=dnsmasq_uid),
+                                     DNS_REDIRECT_PORT=port, NODE_DNS_UPSTREAM=upstream, DNSMASQ_UID=dnsmasq_uid,
+                                     CHINADNS_AUTO_UPSTREAM=china_auto),
                             text=True, capture_output=True, check=True)
     assert not result.stderr, result.stderr
     return result.stdout.splitlines()
 
+
+def launched_auto_upstream(flag, endpoint):
+    app = (scripts / 'app.sh').read_text()
+    start = app.index('run_chinadns_ng() {')
+    launcher = app[start:app.index('\n}', start) + 2]
+    shell = '''
+TMP_ACL_PATH=$1
+lua() { :; }
+ln_run() { :; }
+first_type() { echo /usr/bin/chinadns-ng; }
+run_chinadns_ng "_flag=$2" "_dns_local=$3"
+printf '%s' "$CHINADNS_AUTO_UPSTREAM"
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / flag).mkdir()
+        return subprocess.check_output(['/bin/sh', '-c', utils + '\n' + launcher + '\n' + shell,
+                                        'test', tmp, flag, endpoint], text=True)
+
+
+for mode, configured, inherited, expected in [
+    ('auto', '192.0.2.2:5353', '192.0.2.1', '192.0.2.1'),
+    ('udp', '127.0.0.1:53', '192.0.2.1', 'udp://127.0.0.1#53'),
+    ('udp', '[2001:db8::53]:5353', '192.0.2.1', 'udp://2001:db8::53#5353'),
+    ('tcp', '192.0.2.2#5353', '192.0.2.1', 'tcp://192.0.2.2#5353'),
+]:
+    shell = utils + '\nconfig_n_get() { echo "$CONFIGURED"; }\nchinadns_direct_upstream "$1" "$2"'
+    value = subprocess.check_output(['/bin/sh', '-c', shell, 'test', mode, inherited],
+                                    env={'CONFIGURED': configured}, text=True).strip()
+    assert value == expected, (mode, value)
 
 for backend in ('nftables', 'iptables'):
     nft = backend == 'nftables'
@@ -61,7 +94,26 @@ for backend in ('nftables', 'iptables'):
 
     for upstream in ('1.1.1.1', '127.0.0.1#10535'):
         assert rules(backend, tcp='proxy', upstream=upstream) == rules(backend, tcp='proxy')
+        assert rules(backend, tcp='proxy', upstream=upstream, china_auto=upstream) == rules(backend, tcp='proxy')
+    for flag, upstream, address in [('default', '127.0.0.1#53', '127.0.0.1'),
+                                    ('acl1', '[0:0:0:0:0:0:0:1]:53', '::1')]:
+        for scheme in ('udp://', 'tcp://'):
+            assert not launched_auto_upstream(flag, scheme + upstream)
+        selected = launched_auto_upstream(flag, upstream)
+        assert selected == upstream
+        for router_mode in ('', 'proxy'):
+            ordinary = rules(backend, router_mode, upstream=upstream)
+            generated = rules(backend, router_mode, upstream=upstream, china_auto=selected)
+            # Only direct workers get the extra TCP exception. Insert it ahead of the existing redirect.
+            extra = [line for line in generated if line not in ordinary]
+            assert len(extra) == 1 and ' PSW_NODE_OUTPUT ' in extra[0], extra
+            assert extra[0].startswith('insert rule ' if nft else ('IPv6' if ':' in address else 'IPv4') + ' -I '), extra
+            assert f' {address} ' in extra[0] and ' tcp ' in extra[0] and extra[0].lower().endswith(' return'), extra
+            assert any(' PSW_NODE_OUTPUT ' in line and ' udp ' in line and line.lower().endswith(' return')
+                       for line in ordinary), ordinary
+            assert generated[:-1] == ordinary
     for upstream, address, proto in [('tcp://127.0.0.1#53', '127.0.0.1', 'tcp'),
+                                     ('udp://127.0.0.1#53', '127.0.0.1', 'udp'),
                                      ('[0:0:0:0:0:0:0:1]:53', '::1', 'udp')]:
         for router_mode, uid in [('', '453'), ('proxy', '453'), ('proxy', ''), ('proxy', '0')]:
             generated = rules(backend, router_mode, upstream=upstream, dnsmasq_uid=uid)

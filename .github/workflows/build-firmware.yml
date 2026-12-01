@@ -30,7 +30,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes \
-            build-essential clang flex bison g++ gawk gcc-multilib gettext \
+            autoconf automake build-essential clang flex bison g++ gawk gcc-multilib gettext libtool \
             git libncurses-dev libssl-dev lua5.1 nodejs python3-setuptools qemu-system-x86 \
             qemu-utils rsync swig unzip zlib1g-dev zstd
 

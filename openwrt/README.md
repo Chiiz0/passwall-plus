@@ -32,7 +32,7 @@ root password immediately after logging in.
 ## Build
 
 On Debian or Ubuntu, install the normal OpenWrt SDK dependencies plus `zstd`,
-`qemu-utils`, `gawk`, and `libncurses-dev`, then run:
+`qemu-utils`, `gawk`, `libncurses-dev`, `autoconf`, `automake`, and `libtool`, then run:
 
 ```sh
 ./openwrt/scripts/build-firmware.sh
@@ -42,13 +42,33 @@ The output is written to `dist/openwrt/25.12.6/`. Downloads and extracted build
 trees are cached under `.cache/openwrt/25.12.6/`. Override these locations with
 `PASSWALL_BUILD_CACHE` and `FIRMWARE_OUTPUT_DIR` when needed.
 
-All upstream archives are checked against the SHA-256 values in `versions.env`.
+The SDK and ImageBuilder archives are checked against the SHA-256 values in `versions.env`.
 The official SDK already pins every OpenWrt feed to the 25.12.6 release commit;
 the PassWall package feed is pinned separately. The local PassWall Plus checkout
 is linked into the SDK so the firmware always contains the source being built.
 Only the Go build tooling is backported from a separately pinned OpenWrt packages
 commit, with Go 1.27.3 selected for Xray 26.11.9. Target package feeds and the firmware
 kernel remain on the 25.12.6 baseline. Both pins are recorded in `build-info.txt`.
+
+### Build the DNS resolver APK
+
+Build the resolver on the same Linux host used for the firmware.
+
+```sh
+./openwrt/scripts/build-firmware.sh --chinadns-only
+```
+
+This uses the pinned OpenWrt SDK without downloading the ImageBuilder or building
+firmware. Both paths package ChinaDNS-NG 2025.08.09-r2 from the same source
+revision and reconnect patch under `openwrt/chinadns-ng/`. The recipe verifies
+the upstream source, Zig 0.10.1 and wolfSSL 5.8.2 archives and retains the
+generic x86_64 musl build with DoT and LTO. On an ARM64 Linux host running the
+x86_64 SDK under emulation, set `CHINADNS_ZIG_HOST_ARCH=aarch64` to run the native
+Zig compiler for the same target. Other router architectures continue to use
+their existing feed package. The x86_64 APK is included in the firmware release
+alongside its checksum. On an existing compatible router, verify the APK against
+the release's `SHA256SUMS`, install it with `apk add --allow-untrusted ./chinadns-ng-2025.08.09-r2.apk`,
+and restart PassWall to load the new executable.
 
 ## Test
 

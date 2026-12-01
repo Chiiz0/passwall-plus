@@ -2729,3 +2729,9 @@ msgstr "请先选择普通代理或 OpenVPN 主节点，再配置备用出口。
 
 msgid "Using this primary will clear the current backup. Continue?"
 msgstr "切换到这个主节点会清除当前备用出口。确定继续吗？"
+
+msgid "Install the ChinaDNS-NG APK from the PassWall Plus firmware release and restart PassWall."
+msgstr "请从 PassWall Plus 固件发布页安装 ChinaDNS-NG APK，然后重启 PassWall。"
+
+msgid "Releases"
+msgstr "发布页"

@@ -121,3 +121,49 @@ print("Updater regression checks passed: native/prefixed APK and IPK, firmware/p
 '''
 run('assert(loadfile(' + json.dumps(str(API), ensure_ascii=False) + '))\n' + code)
 print('api.lua and com.lua Lua 5.1 checks passed.')
+
+# A cached URL or direct move request must respect the installed APK's ownership too.
+managed_checks = '''
+appname = "passwall"
+com = { ["chinadns-ng"]={default_path="/usr/bin/chinadns-ng"}, xray={default_path="/usr/bin/xray"} }
+i18n = { translate=function(s) return s end }
+local default = com["chinadns-ng"].default_path
+local kernels = { [default]={dev=8,ino=30}, ["/bin/alias"]={dev=8,ino=30},
+    ["/usr/bin/../bin/chinadns-ng"]={dev=8,ino=30}, ["/opt/custom"]={dev=8,ino=31} }
+local path, metadata, dbquery = default
+fs = { stat=function(p) return kernels[p] end }
+sys = { exec=function(cmd)
+    assert(cmd:find("--from installed --match owner",1,true) and cmd:find(" /usr/bin/chinadns-ng ",1,true))
+    dbquery = true; return metadata and "fixture-json" or ""
+end }
+jsonc = { parse=function(s) assert(s=="fixture-json");return {metadata} end }
+function get_app_path(name) return name=="chinadns-ng" and path or com[name].default_path end
+'''
+managed_checks += block('function managed_core_update_notice(', 'local function is_self_release_asset(')
+managed_checks += block('function to_check(', 'function to_download_progress(')
+managed_checks += block('function to_extract(', 'function get_version()')
+managed_checks += '''
+local name = "chinadns-ng"
+metadata = {name=name,version="2025.08.09-r2",arch="x86_64",origin="feeds/base/chinadns-ng"}
+for _, p in ipairs({default, "/bin/alias", "/usr/bin/../bin/chinadns-ng"}) do
+    path = p
+    local message = managed_core_update_notice(name)
+    assert(message and message:find("PassWall Plus",1,true))
+    assert(to_check("",name).error == message)
+    assert(to_download(name,"cached-upstream-asset",12).error == message)
+    assert(to_extract(name,"/tmp/chinadns-ng_download.fixture").error == message)
+    assert(to_move(name,"/tmp/chinadns-ng_download.fixture").error == message)
+end
+for field,value in pairs({name="other",version="2025.08.09-r1",arch="aarch64",origin="feeds/passwall_packages/chinadns-ng"}) do
+    local old = metadata[field];metadata[field]=value
+    assert(check_path(name).code == 0)
+    metadata[field]=old
+end
+path="/opt/custom"; dbquery=false
+assert(check_path(name).code==0 and not dbquery)
+assert(check_path("xray").code==0 and not dbquery)
+path=default; metadata=nil
+assert(check_path(name).code==0)
+'''
+run(managed_checks)
+print("Packaged resolver update checks passed: real APK identity, equivalent paths, cached downloads and final write, independent cores and custom paths.")

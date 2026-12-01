@@ -1216,6 +1216,14 @@ add_local_dns_redirect() {
 	fi
 }
 
+add_chinadns_auto_tcp_exception() {
+	local family=ip
+	set -- $(chinadns_auto_local_tcp_upstream)
+	[ "$#" = 3 ] || return 0
+	[ "$1" != 6 ] || family=ip6
+	nft "insert rule $NFTABLE_NAME PSW_NODE_OUTPUT oif lo $family daddr $2 tcp dport 53 counter return"
+}
+
 add_firewall_rule() {
 	echolog "开始加载 nftables 防火墙规则..."
 	gen_nft_tables
@@ -1750,6 +1758,8 @@ add_firewall_rule() {
 	#  加载ACLS
 	load_device_guard
 	load_acl
+	# ACL-specific ChinaDNS workers are selected by load_acl.
+	add_chinadns_auto_tcp_exception
 
 	[ -d "${TMP_IFACE_PATH}" ] && {
 		for iface in $(ls ${TMP_IFACE_PATH}); do
