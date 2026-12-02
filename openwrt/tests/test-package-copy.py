@@ -22,13 +22,20 @@ with tempfile.TemporaryDirectory() as temporary:
         path = packages / name
         path.write_text(name)
         os.utime(path, (100 + index, 100 + index))
-    env = dict(os.environ, SDK_DIR=str(root / "sdk"), IMAGEBUILDER_DIR=str(root / "imagebuilder"),
+    # The unmodified feed package can have a later mtime in a reused build tree.
+    core = packages.parent / "base"
+    core.mkdir()
+    patched = "chinadns-ng-2025.08.09-r2.apk"
+    (core / patched).write_text(patched)
+    (packages / "chinadns-ng-2025.08.09-r1.apk").write_text("vanilla")
+    env = dict(os.environ, chinadns_version="2025.08.09-r2", SDK_DIR=str(root / "sdk"), IMAGEBUILDER_DIR=str(root / "imagebuilder"),
                DIST_DIR=str(dist), OPENWRT_ARCH="x86_64")
     # Copy the extension first too, to check that main-package cleanup preserves it.
-    commands = "\ncopy_built_package luci-app-passwall-ezcnet\ncopy_built_package luci-app-passwall\ncopy_built_package luci-theme-ezwrt\n"
+    check = '\ncheck_chinadns_package() { test "$(cat "$1")" = "chinadns-ng-2025.08.09-r2.apk"; }\n'
+    commands = check + "\ncopy_built_package chinadns-ng\ncopy_built_package luci-app-passwall-ezcnet\ncopy_built_package luci-app-passwall\ncopy_built_package luci-theme-ezwrt\n"
     subprocess.run(["bash", "-eu"], input=function + commands, text=True, env=env, check=True)
     for directory in [imagebuilder, dist]:
-        assert sorted(path.name for path in directory.iterdir()) == names
+        assert sorted(path.name for path in directory.iterdir()) == sorted([patched, *names])
         for name in names:
             assert (directory / name).read_text() == name
 print("Package copy checks passed: exact package selection and extension preservation")

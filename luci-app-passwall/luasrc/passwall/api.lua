@@ -1305,6 +1305,27 @@ local function get_api_json(url)
 	return jsonc.parse(content) or {}
 end
 
+function managed_core_update_notice(app_name, path)
+	if app_name ~= "chinadns-ng" then return nil end
+	local default = com[app_name].default_path
+	path = path or get_app_path(app_name)
+	if not path or path == "" then return nil end
+	if path ~= default then
+		local selected, owned = fs.stat(path), fs.stat(default)
+		if not selected or not owned or not owned.dev or not owned.ino
+			or selected.dev ~= owned.dev or selected.ino ~= owned.ino then return nil end
+	end
+
+	-- Query the installed owner of the packaged executable, including its SDK origin.
+	local output = sys.exec("apk query --from installed --match owner --fields name,version,arch,origin --format json /usr/bin/chinadns-ng 2>/dev/null")
+	local packages = output and output ~= "" and jsonc.parse(output)
+	local pkg = type(packages) == "table" and packages[1]
+	if type(pkg) == "table" and pkg.name == "chinadns-ng" and pkg.version == "2025.08.09-r2"
+		and pkg.arch == "x86_64" and pkg.origin == "feeds/base/chinadns-ng" then
+		return i18n.translate("Install the ChinaDNS-NG APK from the PassWall Plus firmware release and restart PassWall.")
+	end
+end
+
 local function check_path(app_name)
 	local path = get_app_path(app_name) or ""
 	if path == "" then
@@ -1313,6 +1334,8 @@ local function check_path(app_name)
 			error = i18n.translatef("You did not fill in the %s path. Please save and apply then update manually.", app_name)
 		}
 	end
+	local notice = managed_core_update_notice(app_name, path)
+	if notice then return {code = 1, error = notice} end
 	return {
 		code = 0,
 		app_path = path

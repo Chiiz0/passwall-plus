@@ -9,6 +9,8 @@ REPO_ROOT=$(cd -- "${OPENWRT_DIR}/.." && pwd)
 source "${OPENWRT_DIR}/versions.env"
 
 DIST_DIR=${FIRMWARE_OUTPUT_DIR:-"${REPO_ROOT}/dist/openwrt/${OPENWRT_VERSION}"}
+EXPECTED_CHINADNS_VERSION=$(awk -F':=' '/^PKG_VERSION:=/{v=$2} /^PKG_RELEASE:=/{r=$2} END{print v "-r" r}' \
+    "${OPENWRT_DIR}/chinadns-ng/package.mk")
 PASSWALL_VERSION=$(sed -n 's/^PKG_VERSION:=//p' "${REPO_ROOT}/luci-app-passwall/Makefile")
 PASSWALL_RELEASE=$(sed -n 's/^PKG_RELEASE:=//p' "${REPO_ROOT}/luci-app-passwall/Makefile")
 EXPECTED_PASSWALL_VERSION="${PASSWALL_VERSION}-r${PASSWALL_RELEASE}"
@@ -94,7 +96,7 @@ if ! ssh "${SSH_OPTIONS[@]}" root@127.0.0.1 true >/dev/null 2>&1; then
 	exit 1
 fi
 
-ssh "${SSH_OPTIONS[@]}" root@127.0.0.1 /bin/sh -s -- "${EXPECTED_PASSWALL_VERSION}" "${EXPECTED_EZCNET_VERSION}" "${XRAY_VERSION}" <<'EOF'
+ssh "${SSH_OPTIONS[@]}" root@127.0.0.1 /bin/sh -s -- "${EXPECTED_PASSWALL_VERSION}" "${EXPECTED_EZCNET_VERSION}" "${XRAY_VERSION}" "${EXPECTED_CHINADNS_VERSION}" <<'EOF'
 set -eux
 trap 'status=$?; if [ "$status" -ne 0 ]; then tail -n 100 /tmp/log/passwall.log 2>/dev/null || true; fi; exit "$status"' EXIT
 
@@ -135,6 +137,11 @@ ubus call network.interface.wan status | grep -q '"up": true'
 apk info -e "luci-app-passwall=$1"
 apk info -e "luci-i18n-passwall-zh-cn=$1"
 apk info -e "luci-app-passwall-ezcnet=$2"
+apk info -e "chinadns-ng=$4"
+apk list --installed --providers chinadns-ng-any | grep -Fq "chinadns-ng-$4 "
+test -x /usr/bin/chinadns-ng
+grep -q 'usr/bin/chinadns-ng' /lib/apk/packages/chinadns-ng.list
+chinadns-ng -V 2>&1 | grep -qi wolfssl
 /etc/init.d/passwall-guard enabled
 for helper in check restore stage watch; do
 	test -x "/usr/libexec/passwall-guard-$helper"

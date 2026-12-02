@@ -365,17 +365,32 @@ format_dns() {
 	esac
 }
 
+chinadns_direct_upstream() {
+	case "$1" in
+		udp|tcp) printf '%s://%s\n' "$1" "$(normalize_dns "$(config_n_get @global[0] direct_dns 223.5.5.5:53)")" ;;
+		*) printf '%s\n' "$2" ;; # A bare address follows the incoming transport in Auto mode.
+	esac
+}
+
 # Return the family, numeric address and transport only when the selected
 # direct DNS upstream is a local port 53 listener. ip canonicalizes IPv6 too.
 local_dns_upstream() {
 	local endpoint="$1" proto=udp family=4 addr
-	case "$endpoint" in tcp://*) endpoint=${endpoint#tcp://}; proto=tcp ;; esac
+	case "$endpoint" in
+		udp://*|tcp://*) proto=${endpoint%%://*}; endpoint=${endpoint#*://} ;;
+	esac
 	endpoint=$(normalize_dns "$endpoint" 53)
 	[ "${endpoint##*#}" = 53 ] || return 0
 	addr=${endpoint%#*}
 	case "$addr" in ''|*[!0-9a-fA-F:.]*) return 0 ;; *:*) family=6 ;; esac
 	ip "-$family" route get "$addr" 2>/dev/null | awk -v family="$family" -v proto="$proto" \
 		'$1 == "local" && / dev lo( |$)/ { print family, $2, proto; exit }'
+}
+
+chinadns_auto_local_tcp_upstream() {
+	[ "$ENABLED_DEFAULT_ACL" = 1 ] && [ -n "$NODE" ] && [ -n "$DNS_REDIRECT_PORT" ] &&
+		[ -n "$CHINADNS_AUTO_UPSTREAM" ] || return 0
+	local_dns_upstream "tcp://$CHINADNS_AUTO_UPSTREAM"
 }
 
 check_port_exists() {

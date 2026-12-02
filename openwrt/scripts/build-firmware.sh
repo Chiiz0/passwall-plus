@@ -13,6 +13,11 @@ DOWNLOAD_DIR="${BUILD_CACHE}/downloads"
 SOURCE_DIR="${BUILD_CACHE}/sources"
 DIST_DIR=${FIRMWARE_OUTPUT_DIR:-"${REPO_ROOT}/dist/openwrt/${OPENWRT_VERSION}"}
 JOBS=${BUILD_JOBS:-$(nproc)}
+case "${1:-}" in
+	"") package_only=0 ;;
+	--chinadns-only) package_only=1 ;;
+	*) echo "Usage: $0 [--chinadns-only]" >&2; exit 2 ;;
+esac
 
 OPENWRT_DOWNLOAD_BASE="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/${OPENWRT_TARGET}/${OPENWRT_SUBTARGET}"
 SDK_NAME=${SDK_ARCHIVE%.tar.zst}
@@ -51,44 +56,96 @@ extract_once() {
 	fi
 }
 
+# Exercise the SDK solver against the real APK and its offline target dependencies.
+check_chinadns_package() (
+	local test_root libc_dir apk
+	local -a usermode=()
+	if [ "$(id -u)" != 0 ]; then usermode=(--usermode); fi
+	test_root=$(mktemp -d)
+	trap 'rm -rf -- "${test_root}"' EXIT
+	libc_dir="${SDK_DIR}/bin/targets/${OPENWRT_TARGET}/${OPENWRT_SUBTARGET}/packages"
+	apk="${SDK_DIR}/staging_dir/host/bin/apk"
+	"${apk}" --root "${test_root}" --arch "${OPENWRT_ARCH}" --initdb "${usermode[@]}" \
+		--no-network --no-scripts --allow-untrusted add \
+		"${libc_dir}"/libgcc1-[0-9]*.apk "${libc_dir}"/libc-[0-9]*.apk \
+		"$1"
+	"${apk}" --root "${test_root}" --no-network list --installed --providers chinadns-ng-any | \
+		grep -Fq "chinadns-ng-${chinadns_version} "
+	test -x "${test_root}/usr/bin/chinadns-ng"
+	grep -Fxq '/usr/bin/chinadns-ng' "${test_root}/lib/apk/packages/chinadns-ng.list"
+	python3 "${OPENWRT_DIR}/tests/test-chinadns-recovery.py" "${test_root}/usr/bin/chinadns-ng"
+)
+
+# This recipe applies only to the dedicated x86_64 SDK, not to other users of the LuCI feed.
+install_chinadns_recipe() {
+	local destination="${SDK_DIR}/package/chinadns-ng"
+	local vanilla="${SDK_DIR}/package/feeds/passwall_packages/chinadns-ng"
+	if [ -L "${vanilla}" ]; then unlink "${vanilla}"; fi
+	mkdir -p "${destination}/patches"
+	cp "${OPENWRT_DIR}/chinadns-ng/package.mk" "${destination}/Makefile"
+	cp "${OPENWRT_DIR}/chinadns-ng/patches/100-backoff.patch" "${destination}/patches/"
+}
+
 copy_built_package() {
 	local package=$1
 	local candidate
 	local package_file=''
-
-	# Require the numeric version boundary; passwall-ezcnet shares passwall's prefix.
-	while IFS= read -r -d '' candidate; do
-		if [ -z "${package_file}" ] || [ "${candidate}" -nt "${package_file}" ]; then
-			package_file=${candidate}
-		fi
-	done < <(find "${SDK_DIR}/bin/packages/${OPENWRT_ARCH}" -type f \
-		-name "${package}-[0-9]*.apk" -print0)
-	if [ -z "${package_file}" ]; then
+	if [ "${package}" = chinadns-ng ]; then
+		# The SDK indexes this local recipe in base. A reused feed can also contain
+		# a vanilla resolver with the same name.
+		package_file="${SDK_DIR}/bin/packages/${OPENWRT_ARCH}/base/${package}-${chinadns_version}.apk"
+	else
+		# Require the numeric version boundary; passwall-ezcnet shares passwall's prefix.
+		while IFS= read -r -d '' candidate; do
+			if [ -z "${package_file}" ] || [ "${candidate}" -nt "${package_file}" ]; then
+				package_file=${candidate}
+			fi
+		done < <(find "${SDK_DIR}/bin/packages/${OPENWRT_ARCH}" -type f \
+			-name "${package}-[0-9]*.apk" -print0)
+	fi
+	if [ ! -f "${package_file}" ]; then
 		echo "error: SDK did not produce ${package}" >&2
 		exit 1
 	fi
-	find "${IMAGEBUILDER_DIR}/packages" -maxdepth 1 -type f \
-		-name "${package}-[0-9]*.apk" -delete
-	cp --force "${package_file}" "${IMAGEBUILDER_DIR}/packages/"
+	if [ "${package}" = chinadns-ng ]; then
+		check_chinadns_package "${package_file}"
+	fi
+	if [ "${package_only:-0}" = 0 ]; then
+		find "${IMAGEBUILDER_DIR}/packages" -maxdepth 1 -type f \
+			-name "${package}-[0-9]*.apk" -delete
+		cp -f "${package_file}" "${IMAGEBUILDER_DIR}/packages/"
+	fi
 	case "${package}" in
-		luci-app-passwall|luci-app-passwall-ezcnet|luci-i18n-passwall-zh-cn|luci-theme-ezwrt)
+		chinadns-ng|luci-app-passwall|luci-app-passwall-ezcnet|luci-i18n-passwall-zh-cn|luci-theme-ezwrt)
 			find "${DIST_DIR}" -maxdepth 1 -type f -name "${package}-[0-9]*.apk" -delete
-			cp --force "${package_file}" "${DIST_DIR}/"
+			cp -f "${package_file}" "${DIST_DIR}/"
 			;;
 	esac
 }
 
-for command_name in curl find gawk git gzip make nproc qemu-img python3 sed sha256sum sort tar xargs zstd; do
+for command_name in curl find gawk git make nproc python3 sed sha256sum tar zstd autoconf automake libtoolize; do
 	require_command "${command_name}"
 done
 
 mkdir -p "${DOWNLOAD_DIR}" "${SOURCE_DIR}" "${DIST_DIR}"
 download_verified "${SDK_ARCHIVE}" "${SDK_SHA256}"
-download_verified "${IMAGEBUILDER_ARCHIVE}" "${IMAGEBUILDER_SHA256}"
 extract_once "${DOWNLOAD_DIR}/${SDK_ARCHIVE}" "${SDK_DIR}"
+cd "${SDK_DIR}"
+install_chinadns_recipe
+chinadns_version=$(awk -F':=' '/^PKG_VERSION:=/{v=$2} /^PKG_RELEASE:=/{r=$2} END{print v "-r" r}' package/chinadns-ng/Makefile)
+if [ "${package_only}" = 1 ]; then
+	# The SDK already includes libc and its packaging tools. This package has no feed dependencies.
+	printf '%s\n' 'CONFIG_PACKAGE_chinadns-ng=m' > .config
+	make defconfig
+	make -j"${JOBS}" package/chinadns-ng/compile
+	copy_built_package chinadns-ng
+	echo "Package written to ${DIST_DIR}/chinadns-ng-${chinadns_version}.apk"
+	exit 0
+fi
+for command_name in gzip qemu-img sort xargs; do require_command "${command_name}"; done
+download_verified "${IMAGEBUILDER_ARCHIVE}" "${IMAGEBUILDER_SHA256}"
 extract_once "${DOWNLOAD_DIR}/${IMAGEBUILDER_ARCHIVE}" "${IMAGEBUILDER_DIR}"
 
-cd "${SDK_DIR}"
 gawk '!/^src-(git|link) passwall_(packages|plus) /' feeds.conf.default > feeds.conf.passwall-plus
 printf 'src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^%s\n' \
 	"${PASSWALL_PACKAGES_COMMIT}" >> feeds.conf.passwall-plus
@@ -183,6 +240,7 @@ PassWall Plus source: $(git -C "${REPO_ROOT}" rev-parse HEAD)
 Rootfs partition: ${ROOTFS_PARTSIZE} MiB
 EOF
 
+grep -Fxq "chinadns-ng - ${chinadns_version}" "${DIST_DIR}/packages.manifest"
 grep -q 'luci-app-passwall' "${DIST_DIR}/packages.manifest"
 grep -q '^luci-app-passwall-ezcnet ' "${DIST_DIR}/packages.manifest"
 grep -q '^luci-theme-ezwrt ' "${DIST_DIR}/packages.manifest"

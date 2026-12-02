@@ -1,0 +1,203 @@
+diff --git a/src/TcpBackoff.zig b/src/TcpBackoff.zig
+new file mode 100644
+index 0000000..6315a7c
+--- /dev/null
++++ b/src/TcpBackoff.zig
+@@ -0,0 +1,41 @@
++// State belongs to an upstream, not a connection. Rotating a TCP or TLS
++// session must not reset the retry budget while its peer is unavailable.
++delay: u32 = 0,
++next_attempt: u64 = 0,
++
++const Backoff = @This();
++
++pub fn failed(self: *Backoff, now: u64) void {
++    self.delay = if (self.delay == 0) 1000 else @min(self.delay * 2, 30000);
++    self.next_attempt = now + self.delay;
++}
++
++pub fn try_start(self: *Backoff, now: u64) bool {
++    if (now < self.next_attempt) return false;
++    // Multiple outstanding sessions must not all probe on the same timer tick.
++    if (self.delay != 0)
++        self.next_attempt = now + self.delay;
++    return true;
++}
++
++test "failed endpoints bound reconnect attempts across sessions" {
++    const expect = @import("std").testing.expect;
++    var state = Backoff{};
++    try expect(state.try_start(0));
++    state.failed(0);
++    try expect(!state.try_start(999));
++    try expect(state.try_start(1000));
++    try expect(!state.try_start(1000));
++    state.failed(1000);
++    try expect(!state.try_start(2999));
++    try expect(state.try_start(3000));
++    var now: u64 = 3000;
++    var i: u8 = 0;
++    while (i < 10) : (i += 1) {
++        state.failed(now);
++        now = state.next_attempt;
++    }
++    try expect(state.delay == 30000);
++    state = .{};
++    try expect(state.try_start(now));
++}
+diff --git a/src/Upstream.zig b/src/Upstream.zig
+index 974e5dc..a420d1f 100644
+--- a/src/Upstream.zig
++++ b/src/Upstream.zig
+@@ -13,6 +13,7 @@ const Tag = @import("tag.zig").Tag;
+ const EvLoop = @import("EvLoop.zig");
+ const RcMsg = @import("RcMsg.zig");
+ const Node = @import("Node.zig");
++const TcpBackoff = @import("TcpBackoff.zig");
+ const str2int = @import("str2int.zig");
+ const assert = std.debug.assert;
+ 
+@@ -32,6 +33,7 @@ const Upstream = @This();
+ 
+ // session
+ session: ?*anyopaque = null, // `struct UDP` or `struct TCP`
++tcp_backoff: TcpBackoff = .{},
+ 
+ // config
+ host: ?cc.ConstStr, // DoT SNI
+@@ -139,9 +141,11 @@ fn session_eql(self: *const Upstream, in_session: ?*const anyopaque) bool {
+ 
+ /// for check_timeout (response timeout)
+ var _session_list: Node = undefined;
++var _tcp_retries: Node = undefined;
+ 
+ pub fn module_init() void {
+     _session_list.init();
++    _tcp_retries.init();
+ }
+ 
+ pub fn check_timeout(timer: *EvLoop.Timer) void {
+@@ -165,6 +169,19 @@ pub fn check_timeout(timer: *EvLoop.Timer) void {
+             },
+         }
+     }
++
++    // Process response timeouts first. A session can be freed while waiting.
++    var retries = _tcp_retries.iterator();
++    while (retries.next()) |node| {
++        const session = @fieldParentPtr(TCP, "retry_node", node);
++        const backoff = &session.upstream.tcp_backoff;
++        if (timer.check_deadline(backoff.next_attempt)) {
++            session.cancel_retry();
++            session.start(); // may free the session or schedule a new retry
++            if (backoff.next_attempt > g.evloop.time)
++                _ = timer.check_deadline(backoff.next_attempt);
++        }
++    }
+ }
+ 
+ const SessionNode = struct {
+@@ -432,6 +449,10 @@ pub const TLS = struct {
+ 
+ /// tcp/tls session
+ const TCP = struct {
++    retry_node: Node = undefined,
++    waiting_retry: bool = false,
++    retries: u8 = 0,
++
+     session_node: SessionNode = .{ .type = .tcp }, // _session_list node
+     upstream: *Upstream,
+     fdobj: ?*EvLoop.Fd = null, // tcp connection
+@@ -558,6 +579,7 @@ const TCP = struct {
+     pub fn free(self: *TCP) void {
+         if (self.flags.freed) return;
+         self.flags.freed = true;
++        self.cancel_retry();
+ 
+         if (!self.is_idle())
+             self.session_node.on_idle();
+@@ -611,7 +633,8 @@ const TCP = struct {
+ 
+     /// add to send queue, `qmsg.ref++`
+     pub fn send_query(self: *TCP, qmsg: *RcMsg) void {
+-        if (self.is_retire()) {
++        // Share the current session during an outage, including across count/life rotation.
++        if (self.upstream.tcp_backoff.delay == 0 and self.is_retire()) {
+             const new_session = new(self.upstream);
+             self.upstream.session = new_session;
+ 
+@@ -637,7 +660,7 @@ const TCP = struct {
+         self.query_count +|= 1;
+ 
+         // must be at the end
+-        if (self.fdobj == null)
++        if (self.fdobj == null and !self.waiting_retry)
+             self.start();
+     }
+ 
+@@ -663,6 +686,8 @@ const TCP = struct {
+     fn on_recv_msg(self: *TCP, rmsg: *const RcMsg) void {
+         const qid = dns.get_id(rmsg.msg());
+         if (self.ack_list.fetchRemove(qid)) |kv| {
++            self.upstream.tcp_backoff = .{};
++            self.retries = 0;
+             self.pending_n -= 1;
+             kv.value.unref();
+         } else {
+@@ -697,16 +722,20 @@ const TCP = struct {
+         }
+ 
+         if (self.pending_n > 0) {
+-            if (!self.flags.starting) {
+-                // restart
++            self.upstream.tcp_backoff.failed(g.evloop.time);
++            if (self.retries < 2) {
++                self.retries += 1;
+                 self.clear_ack_list(.resend);
+-                self.start(); // must be at the end
++                self.schedule_retry();
+             } else {
+-                // local error
++                // Release this batch after its second retry, even under sustained input.
++                self.retries = 0;
+                 self.clear_ack_list(.unref);
+                 self.send_list.clear();
+                 self.pending_n = 0;
+                 self.session_node.on_idle();
++                if (!self.flags.starting and self.is_retire())
++                    self.free();
+             }
+         } else {
+             // idle
+@@ -727,6 +756,19 @@ const TCP = struct {
+         self.ack_list.clearRetainingCapacity();
+     }
+ 
++    fn schedule_retry(self: *TCP) void {
++        assert(!self.waiting_retry);
++        self.waiting_retry = true;
++        _tcp_retries.link_to_tail(&self.retry_node);
++    }
++
++    fn cancel_retry(self: *TCP) void {
++        if (self.waiting_retry) {
++            self.retry_node.unlink();
++            self.waiting_retry = false;
++        }
++    }
++
+     /// may call `self.free()`
+     fn start(self: *TCP) void {
+         assert(self.fdobj == null);
+@@ -734,6 +776,11 @@ const TCP = struct {
+         assert(!self.send_list.is_empty());
+         assert(self.ack_list.count() == 0);
+ 
++        if (!self.upstream.tcp_backoff.try_start(g.evloop.time)) {
++            self.schedule_retry();
++            return;
++        }
++
+         self.create_time = g.evloop.time;
+ 
+         self.flags.starting = true;
