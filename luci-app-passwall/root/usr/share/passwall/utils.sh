@@ -387,10 +387,36 @@ local_dns_upstream() {
 		'$1 == "local" && / dev lo( |$)/ { print family, $2, proto; exit }'
 }
 
-chinadns_auto_local_tcp_upstream() {
-	[ "$ENABLED_DEFAULT_ACL" = 1 ] && [ -n "$NODE" ] && [ -n "$DNS_REDIRECT_PORT" ] &&
-		[ -n "$CHINADNS_AUTO_UPSTREAM" ] || return 0
-	local_dns_upstream "tcp://$CHINADNS_AUTO_UPSTREAM"
+# Use the same LAN CIDRs as the firewall. A trusted resolver on this router
+# or in a configured direct network must remain reachable from that network.
+trusted_dns_is_local() {
+	local addr=${1%%#*} family=4 lan_device
+	case "$addr" in *:*) family=6 ;; esac
+	ip "-$family" route get "$addr" 2>/dev/null | grep -q '^local ' && return 0
+	lan_device=$(uci -q -p /tmp/state get network.lan.ifname)
+	{
+		if [ "$family" = 6 ]; then gen_lanlist_6; else gen_lanlist; fi
+		if [ -n "$lan_device" ]; then
+			ip -o "-$family" addr show dev "$lan_device" | awk '{print $4}'
+		fi
+	} | DNS_ADDRESS="$addr" lua -e '
+		local ip = require "luci.ip"
+		local addr = ip.new(os.getenv("DNS_ADDRESS"))
+		for line in io.lines() do
+			local cidr = line:match("^%s*([^%s#]+)")
+			local net = cidr and ip.new(cidr)
+			if net and addr and net:contains(addr) then os.exit(0) end
+		end
+		os.exit(1)
+	'
+}
+
+chinadns_local_tcp_upstreams() {
+	[ "$ENABLED_DEFAULT_ACL" = 1 ] && [ -n "$NODE" ] && [ -n "$DNS_REDIRECT_PORT" ] || return 0
+	local upstream
+	for upstream in $CHINADNS_AUTO_UPSTREAM $CHINADNS_LOCAL_TRUSTED_TCP; do
+		local_dns_upstream "tcp://$upstream"
+	done | awk '!seen[$0]++'
 }
 
 check_port_exists() {
@@ -404,6 +430,13 @@ check_port_exists() {
 		result=$(netstat -uln | grep -c ":$port ")
 	elif [ "$protocol" = "tcp,udp" ]; then
 		result=$(netstat -tuln | grep -c ":$port ")
+	elif [ "$protocol" = dns2socks ]; then
+		# DNS2SOCKS binds without SO_REUSEADDR. A previous connection in
+		# TIME_WAIT can block bind() even when neither protocol is listening.
+		set -- /proc/net/tcp /proc/net/udp
+		[ ! -r /proc/net/tcp6 ] || set -- "$@" /proc/net/tcp6
+		[ ! -r /proc/net/udp6 ] || set -- "$@" /proc/net/udp6
+		result=$(awk -v port="$(printf ':%04X$' "$port")" '$2 ~ port {n++} END {print n+0}' "$@")
 	fi
 	echo "${result}"
 }
@@ -554,9 +587,11 @@ ln_run() {
 			ln -s "${file_func}" "${TMP_BIN_PATH}/${ln_name}" >/dev/null 2>&1
 			file_func="${TMP_BIN_PATH}/${ln_name}"
 		}
-		[ -x "${file_func}" ] || echolog "  - $(readlink ${file_func}) 没有执行权限，无法启动：${file_func} $*"
+		[ -x "${file_func}" ] || {
+			echolog "  - ${ln_name} 没有执行权限，无法启动。"
+			return 1
+		}
 	fi
-	#echo "${file_func} $*" >&2
 	[ -n "${file_func}" ] || {
 		echolog "  - 找不到 ${ln_name}，无法启动..."
 		return 1

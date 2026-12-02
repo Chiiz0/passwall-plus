@@ -72,7 +72,27 @@ and restart PassWall to load the new executable.
 
 ## Test
 
-The test boots the BIOS ext4 image with four emulated e1000 NICs and checks the
+The normal regression checks execute the global and ACL DNS startup paths with
+worker stubs. For a packet-level check, use a Linux system with Python 3.9+,
+Bash, `unshare`, iproute2, nft, iptables-legacy, kernel REDIRECT/TPROXY support,
+and executable builds of ChinaDNS-NG and DNS2SOCKS V2.1. For ChinaDNS-NG
+2024.04.27 through 2024.07.21, install dnsmasq for the TCP compatibility bridge.
+
+```sh
+sudo python3 openwrt/tests/test-trusted-dns.py --wire /path/to/chinadns-ng /path/to/dns2socks
+```
+
+Each backend and proxy mode runs in its own loopback-only network namespace.
+The two real DNS programs receive the endpoints selected by the startup scripts.
+Private test SOCKS peers return a distinct DNS answer for each policy. The test
+covers direct DNS over UDP/TCP, concurrent queries and a 5.5 KiB TCP response.
+It checks the simulated WAN packet counter before, during and after a SOCKS
+exit failure on both standard and custom trusted DNS ports. A rapid restart
+from REDIRECT to TPROXY checks that global and ACL workers bind both TCP and
+UDP while the previous TCP sessions are in TIME_WAIT. It also checks that the
+readiness probe rejects a TCP listener owned by a different process.
+
+The firmware smoke test boots the BIOS ext4 image with four emulated e1000 NICs and checks the
 network mapping (including automatic eth2/eth3 bridge membership), WAN DHCP,
 IPv6 policy, installed binaries, EzWrt templates and static assets, LuCI, `fw4 check`,
 `fw4 reload`, and kernel logs for nftables crashes:

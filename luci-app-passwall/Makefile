@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-passwall
 PKG_VERSION:=26.11.11
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
 
 # The Plus UI uses CSS variables and grid; preserve them without legacy CSSTidy.

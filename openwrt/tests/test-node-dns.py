@@ -8,7 +8,7 @@ scripts = Path(__file__).resolve().parents[2] / 'luci-app-passwall/root/usr/shar
 utils = (scripts / 'utils.sh').read_text().replace('. /lib/functions/network.sh', '')
 
 
-def rules(backend, tcp='', udp='', port='11537', upstream='', dnsmasq_uid='453', china_auto=''):
+def rules(backend, tcp='', udp='', port='11537', upstream='', dnsmasq_uid='453', china_auto='', local_trust=''):
     shell = '''
 uci() { :; }
 lsmod() { :; }
@@ -27,12 +27,12 @@ ip6t_n="echo IPv6"
 NODE=domain_node
 ENABLED_DEFAULT_ACL=1
 add_local_dns_redirect
-add_chinadns_auto_tcp_exception
+add_chinadns_tcp_exceptions
 '''
     result = subprocess.run(['/bin/sh', '-c', utils + shell, 'test', str(scripts / (backend + '.sh'))],
                             env=dict(LOCALHOST_TCP_PROXY_MODE=tcp, LOCALHOST_UDP_PROXY_MODE=udp,
                                      DNS_REDIRECT_PORT=port, NODE_DNS_UPSTREAM=upstream, DNSMASQ_UID=dnsmasq_uid,
-                                     CHINADNS_AUTO_UPSTREAM=china_auto),
+                                     CHINADNS_AUTO_UPSTREAM=china_auto, CHINADNS_LOCAL_TRUSTED_TCP=local_trust),
                             text=True, capture_output=True, check=True)
     assert not result.stderr, result.stderr
     return result.stdout.splitlines()
@@ -112,6 +112,16 @@ for backend in ('nftables', 'iptables'):
             assert any(' PSW_NODE_OUTPUT ' in line and ' udp ' in line and line.lower().endswith(' return')
                        for line in ordinary), ordinary
             assert generated[:-1] == ordinary
+    # Repeated global/ACL local resolvers and the auto-direct endpoint get one
+    # TCP exception each. A public address and a non-53 listener get none.
+    ordinary = rules(backend)
+    exceptions = rules(backend, china_auto='127.0.0.1#53', local_trust=(
+        '127.0.0.1#53 0:0:0:0:0:0:0:1#53 127.0.0.1#53 127.0.0.1#5353 8.8.8.8#53'))
+    extra = [line for line in exceptions if line not in ordinary]
+    assert len(extra) == 2, extra
+    for address in ('127.0.0.1', '::1'):
+        assert any(' PSW_NODE_OUTPUT ' in line and f' {address} ' in line and ' tcp ' in line
+                   and 'dport 53 ' in line and line.lower().endswith(' return') for line in extra), extra
     for upstream, address, proto in [('tcp://127.0.0.1#53', '127.0.0.1', 'tcp'),
                                      ('udp://127.0.0.1#53', '127.0.0.1', 'udp'),
                                      ('[0:0:0:0:0:0:0:1]:53', '::1', 'udp')]:
