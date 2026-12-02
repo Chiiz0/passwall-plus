@@ -1121,12 +1121,12 @@ add_local_dns_redirect() {
 	done
 }
 
-add_chinadns_auto_tcp_exception() {
-	local ipt_upstream="$ipt_n"
-	set -- $(chinadns_auto_local_tcp_upstream)
-	[ "$#" = 3 ] || return 0
-	[ "$1" != 6 ] || ipt_upstream="$ip6t_n"
-	$ipt_upstream -I PSW_NODE_OUTPUT -o lo -d "$2" -p tcp --dport 53 -j RETURN
+add_chinadns_tcp_exceptions() {
+	local family address proto ipt_upstream
+	chinadns_local_tcp_upstreams | while read -r family address proto; do
+		case "$family" in 4) ipt_upstream="$ipt_n" ;; 6) ipt_upstream="$ip6t_n" ;; *) continue ;; esac
+		$ipt_upstream -I PSW_NODE_OUTPUT -o lo -d "$address" -p tcp --dport 53 -j RETURN
+	done
 }
 
 add_firewall_rule() {
@@ -1658,7 +1658,7 @@ add_firewall_rule() {
 	load_device_guard
 	load_acl
 	# ACL-specific ChinaDNS workers are selected by load_acl.
-	add_chinadns_auto_tcp_exception
+	add_chinadns_tcp_exceptions
 
 	[ -d "${TMP_IFACE_PATH}" ] && {
 		for iface in $(ls ${TMP_IFACE_PATH}); do

@@ -312,21 +312,122 @@ run_xray() {
 }
 
 run_dns2socks() {
-	local flag socks socks_address socks_port socks_username socks_password listen_address listen_port dns cache log_file
-	local _extra_param=""
-	eval_set_val "$@"
-	[ -n "$flag" ] && flag="_${flag}"
-	[ -n "$log_file" ] || log_file="/dev/null"
-	dns=$(format_dns $dns 53)
-	[ -n "$socks" ] && {
+	local flag socks socks_address socks_port socks_username socks_password listen_address listen_port dns cache log_file param
+	for param in "$@"; do
+		case "$param" in
+			flag=*) flag=${param#*=} ;;
+			socks=*) socks=${param#*=} ;;
+			socks_address=*) socks_address=${param#*=} ;;
+			socks_port=*) socks_port=${param#*=} ;;
+			socks_username=*) socks_username=${param#*=} ;;
+			socks_password=*) socks_password=${param#*=} ;;
+			listen_address=*) listen_address=${param#*=} ;;
+			listen_port=*) listen_port=${param#*=} ;;
+			dns=*) dns=${param#*=} ;;
+			cache=*) cache=${param#*=} ;;
+			log_file=*) log_file=${param#*=} ;;
+		esac
+	done
+	[ -n "$flag" ] && flag="_$flag"
+	if [ -n "$socks" ]; then
 		socks="${socks//#/:}"
-		socks_address=$(echo $socks | awk -F ':' '{print $1}')
-		socks_port=$(echo $socks | awk -F ':' '{print $2}')
-	}
-	[ -n "$socks_username" ] && [ -n "$socks_password" ] && _extra_param="${_extra_param} /u $socks_username /p $socks_password"
-	[ -z "$cache" ] && cache=1
-	[ "$cache" = "0" ] && _extra_param="${_extra_param} /d"
-	ln_run "$(first_type dns2socks)" "dns2socks${flag}" $log_file ${_extra_param} "${socks_address}:${socks_port}" "${dns}" "${listen_address}:${listen_port}"
+	else
+		socks=$(format_dns "${socks_address}#${socks_port}")
+	fi
+	set --
+	[ -n "$socks_username" ] && [ -n "$socks_password" ] && set -- "/u:$socks_username" "/p:$socks_password"
+	[ "$cache" = 0 ] && set -- "$@" /d
+	ln_run "$(first_type dns2socks)" "dns2socks${flag}" "${log_file:-/dev/null}" "$@" "$socks" \
+		"$(format_dns "$dns" 53)" "${listen_address}:${listen_port}"
+}
+
+# The UDP main loop survives failure of the TCP listener thread. Verify both
+# sockets belong to the newly launched process before publishing its endpoint.
+wait_dns2socks() {
+	local pid="$1" port="$2" port_hex attempt
+	port_hex=$(printf ':%04X$' "$port")
+	for attempt in 0 1 2; do
+		[ "$attempt" = 0 ] || sleep 1
+		kill -0 "$pid" 2>/dev/null || break
+		ls -l "/proc/$pid/fd" 2>/dev/null | awk -v port="$port_hex" '
+			FILENAME == "-" {
+				if ($NF ~ /^socket:\[[0-9]+\]$/) owned[substr($NF, 9, length($NF)-9)] = 1
+				next
+			}
+			$2 ~ port && $10 in owned {
+				if (FILENAME == "/proc/net/tcp" && $4 == "0A") tcp = 1
+				if (FILENAME == "/proc/net/udp" && $4 == "07") udp = 1
+			}
+			END {exit !(tcp && udp)}
+		' - /proc/net/tcp /proc/net/udp && return 0
+	done
+	echolog "  - DNS2SOCKS 未能同时监听本机 TCP 和 UDP 端口 $port。"
+	return 1
+}
+
+# DNS2SOCKS accepts a single DNS request per incoming TCP connection.
+trusted_tcp_endpoint() {
+	local endpoint="tcp://127.0.0.1#$1"
+	case " $CHINADNS_LOCAL_TRUSTED_TCP " in
+		*" $2 "*) ;;
+		*) [ "$CHINADNS_TCP_REUSE" != count ] || endpoint="${endpoint}?count=1" ;;
+	esac
+	echo "$endpoint"
+}
+
+# Serve one policy's trusted TCP resolver on loopback. The worker group may
+# bypass transparent forwarding, so select this policy's SOCKS listener here.
+run_trusted_tcp_dns() {
+	local flag="$1" socks_port="$2" listen_port="$3" upstream="$4" node="$5"
+	[ -n "$listen_port" ] || return 1
+	if [ -z "$CHINADNS_TCP_REUSE" ]; then
+		local version=$($(first_type chinadns-ng) -V | awk '/ChinaDNS-NG / {print $2; exit}')
+		if [ "$(check_ver "$version" 2024.09.08)" != 1 ]; then
+			CHINADNS_TCP_REUSE=count
+		elif [ -n "$version" ] && [ "$(check_ver "$version" 2024.04.27)" = 1 ]; then
+			CHINADNS_TCP_REUSE=single
+		else
+			CHINADNS_TCP_REUSE=pipeline
+		fi
+	fi
+	if trusted_dns_is_local "$upstream"; then
+		CHINADNS_LOCAL_TRUSTED_TCP="${CHINADNS_LOCAL_TRUSTED_TCP:+$CHINADNS_LOCAL_TRUSTED_TCP }$upstream"
+		ln_run "$(first_type chinadns-ng)" chinadns-ng /dev/null \
+			-b 127.0.0.1 -l "$listen_port" -t "tcp://$upstream" -d gfw
+	else
+		local socks_address=127.0.0.1 socks_username socks_password
+		if [ -z "$XRAY_BIN$SINGBOX_BIN" ]; then
+			# A native SOCKS node uses ipt2socks directly on minimal builds.
+			# There is no Xray/sing-box process listening on the node's local port.
+			if [ "$(config_get_type "$node")" = socks ]; then
+				socks_port=$(config_n_get "$node" port)
+			elif [ "$(config_n_get "$node" type | tr 'A-Z' 'a-z')" = socks ]; then
+				local host=$(config_n_get "$node" address)
+				socks_address=$(get_host_ip ipv4 "$host" || get_host_ip ipv6 "$host") || return 1
+				socks_port=$(config_n_get "$node" port)
+				socks_username=$(config_n_get "$node" username)
+				socks_password=$(config_n_get "$node" password)
+			fi
+		fi
+		[ -n "$socks_port" ] || return 1
+		local relay_port=$listen_port
+		if [ "$CHINADNS_TCP_REUSE" = pipeline ]; then
+			# April to July 2024 cores pipeline queries without a connection
+			# limit. dnsmasq can serve that stream and reopen it per reply.
+			relay_port=$(get_new_port auto dns2socks) || return 1
+			ln_run "$(first_type dnsmasq)" "dnsmasq_trusted_${flag}" /dev/null \
+				--conf-file=/dev/null --no-hosts --no-resolv --cache-size=0 --pid-file= \
+				--bind-interfaces --listen-address=127.0.0.1 "--port=$listen_port" \
+				"--server=127.0.0.1#$relay_port" || return 1
+		fi
+		run_dns2socks "flag=$flag" "socks_address=$socks_address" "socks_port=$socks_port" \
+			"socks_username=$socks_username" "socks_password=$socks_password" listen_address=127.0.0.1 "listen_port=$relay_port" "dns=$upstream" cache=0 || return 1
+		local pid=$!
+		wait_dns2socks "$pid" "$relay_port" || {
+			kill "$pid" 2>/dev/null
+			return 1
+		}
+	fi
 }
 
 run_chinadns_ng() {
@@ -1342,12 +1443,16 @@ start_dns() {
 	tcp)
 		TCP_PROXY_DNS=1
 		local china_ng_listen_port=${NEXT_DNS_LISTEN_PORT}
-		local china_ng_trust_dns="tcp://${REMOTE_DNS}"
-		[ "$DNS_SHUNT" != "chinadns-ng" ] && {
-			[ "$FILTER_PROXY_IPV6" = "1" ] && DNSMASQ_FILTER_PROXY_IPV6=0 && local no_ipv6_trust="-N"
-			ln_run "$(first_type chinadns-ng)" chinadns-ng "/dev/null" -b :: -l ${china_ng_listen_port} -t ${china_ng_trust_dns} -d gfw ${no_ipv6_trust}
+		local tcp_dns_port
+		tcp_dns_port=$(get_new_port "$((china_ng_listen_port + 1))" dns2socks) || return 1
+		run_trusted_tcp_dns default "$GLOBAL_SOCKS_port" "$tcp_dns_port" "$REMOTE_DNS" "$NODE" || return 1
+		local china_ng_trust_dns=$(trusted_tcp_endpoint "$tcp_dns_port" "$REMOTE_DNS")
+		if [ "$DNS_SHUNT" != chinadns-ng ]; then
+			local no_ipv6_trust
+			[ "$FILTER_PROXY_IPV6" = 1 ] && DNSMASQ_FILTER_PROXY_IPV6=0 && no_ipv6_trust=-N
+			ln_run "$(first_type chinadns-ng)" chinadns-ng /dev/null -b :: -l "$china_ng_listen_port" -t "$china_ng_trust_dns" -d gfw $no_ipv6_trust || return 1
 			echolog "  - ChinaDNS-NG(${TUN_DNS}) -> ${china_ng_trust_dns}"
-		}
+		fi
 	;;
 	esac
 
@@ -1368,7 +1473,7 @@ start_dns() {
 				smartdns_remote_dns="tcp://1.1.1.1"
 			fi
 			local smartdns_default_dns=$(config_n_get @global[0] smartdns_default_dns direct)
-			local smartdns_listen_port=$(get_new_port "$(expr $NEXT_DNS_LISTEN_PORT + 1)")
+			local smartdns_listen_port=$(get_new_port "$(expr ${tcp_dns_port:-$NEXT_DNS_LISTEN_PORT} + 1)")
 			[ -n "$smartdns_listen_port" ] || {
 				echolog "  * SmartDNS 无法获取可用的 DNS 监听端口！"
 				return 1
@@ -1730,9 +1835,13 @@ acl_app() {
 						run_dns() {
 							local dns_fwd_port=$1
 							[ -z "$dns_fwd_port" ] && {
-								dns_port=$(get_new_port $(expr $dns_port + 1))
+								local port_protocol=tcp,udp
+								[ "$dns_mode" != tcp ] || port_protocol=dns2socks
+								dns_port=$(get_new_port "$((dns_port + 1))" "$port_protocol") || return 1
 								dns_fwd_port=$dns_port
-								if [ "$dns_mode" = "dns2socks" ]; then
+								if [ "$dns_mode" = tcp ]; then
+									run_trusted_tcp_dns "acl_${sid}" "$socks_port" "$dns_fwd_port" "$remote_dns" "$node" || return 1
+								elif [ "$dns_mode" = "dns2socks" ]; then
 									run_dns2socks flag=acl_${sid} socks_address=127.0.0.1 socks_port=$socks_port listen_address=0.0.0.0 listen_port=$dns_fwd_port dns=$remote_dns cache=1
 								elif [ "$dns_mode" = "sing-box" ] || [ "$dns_mode" = "xray" ]; then
 									config_file=$TMP_ACL_PATH/${node}_SOCKS_${socks_port}_DNS.json
@@ -1765,11 +1874,13 @@ acl_app() {
 
 								_chinadns_local_dns=$(chinadns_direct_upstream "$(get_direct_dns_mode)" "$LOCAL_DNS")
 
+								local trusted_dns="127.0.0.1#${dns_fwd_port}"
+								[ "$dns_mode" != tcp ] || trusted_dns=$(trusted_tcp_endpoint "$dns_fwd_port" "$remote_dns")
 								run_chinadns_ng \
 									_flag="$sid" \
 									_listen_port=${chinadns_port} \
 									_dns_local=${_chinadns_local_dns} \
-									_dns_trust=127.0.0.1#${dns_fwd_port} \
+									_dns_trust="$trusted_dns" \
 									_no_ipv6_trust=${filter_proxy_ipv6} \
 									_use_direct_list=${use_direct_list} \
 									_use_proxy_list=${use_proxy_list} \
@@ -1813,7 +1924,6 @@ acl_app() {
 							socks_port=${_socks_port}
 							node_port=${_redir_port}
 							_dns_port=$(get_cache_var "node_${node}_${dns_cache_key}")
-							run_dns ${_dns_port}
 						else
 							socks_port=$(get_new_port $(expr $socks_port + 1))
 							set_cache_var "acl_node_${node}_socks_port" "${socks_port}"
@@ -1857,8 +1967,12 @@ acl_app() {
 								log_file="/dev/null"
 								run_ipt2socks flag=acl_${node} tcp_tproxy=${is_tproxy} local_port=$redir_port socks_address=127.0.0.1 socks_port=$socks_port log_file=$log_file
 							fi
-							run_dns ${_dns_port}
 						fi
+						run_dns "$_dns_port" || {
+							echolog "访问控制 DNS 启动失败。"
+							echo "ACL DNS startup failed" >> "$TMP_PATH/firewall_error"
+							return 1
+						}
 						set_cache_var "ACL_${sid}_node" "${node}"
 						set_cache_var "ACL_${sid}_redir_port" "${node_port}"
 					}

@@ -457,6 +457,7 @@ o:depends({ _acl_node_bool = "1", _diff_global_node = "1" })
 o = s:taboption("DNS", ListValue, "dns_mode", translate("Filter Mode"))
 if api.is_finded("dns2socks") then
 	o:value("dns2socks", "dns2socks")
+	o:value("tcp", translatef("Requery DNS By %s", "TCP"))
 end
 if has_singbox then
 	o:value("sing-box", "Sing-Box")
@@ -466,7 +467,7 @@ if has_xray then
 end
 o:depends({ _acl_node_bool = "1", _node_sel_shunt = "", _diff_global_node = "1" })
 o.write = function(self, section, value)
-	if value == "dns2socks" then
+	if value == "dns2socks" or value == "tcp" then
 		m:del(section, "v2ray_dns_mode")
 	end
 	return ListValue.write(self, section, value)
@@ -539,6 +540,7 @@ o:value("149.112.112.112", "149.112.112.112 (Quad9-Recommended)")
 o:value("208.67.220.220", "208.67.220.220 (OpenDNS)")
 o:value("208.67.222.222", "208.67.222.222 (OpenDNS)")
 o:depends({dns_mode = "dns2socks"})
+o:depends({dns_mode = "tcp"})
 o:depends({xray_dns_mode = "udp"})
 o:depends({xray_dns_mode = "tcp"})
 o:depends({singbox_dns_mode = "udp"})

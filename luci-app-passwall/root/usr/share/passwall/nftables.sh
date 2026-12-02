@@ -1216,12 +1216,12 @@ add_local_dns_redirect() {
 	fi
 }
 
-add_chinadns_auto_tcp_exception() {
-	local family=ip
-	set -- $(chinadns_auto_local_tcp_upstream)
-	[ "$#" = 3 ] || return 0
-	[ "$1" != 6 ] || family=ip6
-	nft "insert rule $NFTABLE_NAME PSW_NODE_OUTPUT oif lo $family daddr $2 tcp dport 53 counter return"
+add_chinadns_tcp_exceptions() {
+	local family address proto label
+	chinadns_local_tcp_upstreams | while read -r family address proto; do
+		case "$family" in 4) label=ip ;; 6) label=ip6 ;; *) continue ;; esac
+		nft "insert rule $NFTABLE_NAME PSW_NODE_OUTPUT oif lo $label daddr $address tcp dport 53 counter return"
+	done
 }
 
 add_firewall_rule() {
@@ -1759,7 +1759,7 @@ add_firewall_rule() {
 	load_device_guard
 	load_acl
 	# ACL-specific ChinaDNS workers are selected by load_acl.
-	add_chinadns_auto_tcp_exception
+	add_chinadns_tcp_exceptions
 
 	[ -d "${TMP_IFACE_PATH}" ] && {
 		for iface in $(ls ${TMP_IFACE_PATH}); do
