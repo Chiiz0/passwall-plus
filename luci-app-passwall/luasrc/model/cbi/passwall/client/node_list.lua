@@ -2,6 +2,7 @@ local api = require "luci.passwall.api"
 api.set_default_cbi()
 
 m = Map()
+m:appendTemplate("/plus/nodes_intro")
 
 -- [[ Other Settings ]]--
 s = m:section(NamedSection, "@global_other[0]", "global_other")

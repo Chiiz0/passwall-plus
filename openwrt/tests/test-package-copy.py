@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as temporary:
     dist = root / "dist"
     dist.mkdir()
     names = ["luci-app-passwall-26.10.29-r2.apk", "luci-app-passwall-ezcnet-0.2.0-r1.apk",
-             "luci-theme-ezwrt-1.0.0-r1.apk"]
+             "luci-theme-ezwrt-2.0.0-r1.apk"]
     for index, name in enumerate(names):
         path = packages / name
         path.write_text(name)

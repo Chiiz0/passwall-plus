@@ -152,7 +152,13 @@ return baseclass.extend({
 			loaded = true; select.replaceChildren(new Option(_('Choose a device…'), ''));
 			data.leases.forEach(function(lease, i) { select.add(new Option((lease.name || _('Unnamed device')) + ' · ' + lease.ip + ' · ' + lease.mac, String(i))); });
 			select.disabled = !data.leases.length;
-			status.textContent = data.leases.length ? _('Leases do not prove a device is online. You can also enter a static address below.') : _('No current DHCP leases. Enter the device MAC and IPv4 address below.');
+			// Arriving from a lease on the overview: pick that device and fill the form once.
+			var wanted = '';
+			try { wanted = (sessionStorage.getItem('pw-plus-lease') || '').toLowerCase(); sessionStorage.removeItem('pw-plus-lease'); } catch (e) {}
+			var index = wanted ? data.leases.findIndex(function(lease) { return String(lease.mac || '').toLowerCase() === wanted; }) : -1;
+			var prefilled = index >= 0 && !value(root, 'bind_mac');
+			if (prefilled) { select.value = String(index); button.disabled = false; button.click(); }
+			if (!prefilled) status.textContent = data.leases.length ? _('Leases do not prove a device is online. You can also enter a static address below.') : _('No current DHCP leases. Enter the device MAC and IPv4 address below.');
 		} catch (e) {
 			select.replaceChildren(new Option(_('Device discovery unavailable'), ''));
 			status.textContent = _('Could not load leases. Enter the device details manually or reload this page.');

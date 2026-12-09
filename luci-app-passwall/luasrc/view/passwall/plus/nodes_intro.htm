@@ -1,0 +1,3 @@
+<% local api = self.map.api %>
+<link rel="stylesheet" href="<%=resource%>/view/passwall/plus.css" />
+<div class="pw-plus pw-editor"><div class="pw-notice"><strong><%:Nodes are your exits.%></strong><p><%:Adding a node does not route any traffic yet. Pick it as the default exit in Global egress, or assign it to one device in Device egress.%></p><div class="pw-actions"><a href="<%=api.url('settings')%>"><%:Global egress%> →</a><a href="<%=api.url('acl')%>"><%:Device egress%> →</a><a href="<%=api.url('overview')%>"><%:Plus Overview%> →</a></div></div></div>
