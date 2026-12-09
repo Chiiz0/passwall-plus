@@ -1,9 +1,12 @@
 # EzWrt
 
 A LuCI theme for the dedicated EzWrt / PassWall Plus firmware, inspired by the
-sidebar and card-based administration experience of Kwrt. EzWrt uses its own
-forest-green, teal and lime identity, a compact navigation tree, a branded login
-screen, automatic system light/dark appearance, and a collapsible mobile menu.
+sidebar and card-based administration experience of Kwrt. EzWrt 2 is a dark
+instrument console: a deep navy sidebar, a dot-lattice backdrop and a single
+azure-to-cyan "beam" that marks whatever is live or selected. It ships a compact
+navigation tree with a full menu path in the top bar, a branded sign-in screen
+and a collapsible mobile menu. The appearance follows the system by default; the
+top-bar button pins light or dark and remembers the choice in the browser.
 
 The theme uses the pinned OpenWrt 25.12 Bootstrap CSS for LuCI widgets. Its header
 and footer derive from the Apache-2.0 LuCI Bootstrap templates; authentication,
