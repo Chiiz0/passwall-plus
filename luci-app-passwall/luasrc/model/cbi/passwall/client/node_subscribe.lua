@@ -42,6 +42,7 @@ if has_hysteria2 then
 end
 
 m = Map()
+m:appendTemplate("/plus/nodes_intro")
 
 function m.on_before_save(self)
 	self:foreach("subscribe_list", function(e)

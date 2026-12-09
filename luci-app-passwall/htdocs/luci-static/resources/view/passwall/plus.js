@@ -12,6 +12,16 @@ function el(tag, attrs, children) {
 	return node;
 }
 function clear(node, children) { if (node) node.replaceChildren.apply(node, children); }
+function create(base, token, kind, label, primary, fields) {
+	var form = el('form', {method:'post', action:base + '/plus_create'}, [
+		el('input', {type:'hidden', name:'token', value:token}),
+		el('input', {type:'hidden', name:'kind', value:kind})
+	]);
+	Object.keys(fields || {}).forEach(function(name) { form.appendChild(el('input', {type:'hidden', name:name, value:fields[name]})); });
+	form.appendChild(el('button', {type:'submit', class:'cbi-button' + (primary ? ' cbi-button-action' : '')}, [label]));
+	return form;
+}
+function empty(text, actions) { return el('div', {class:'pw-empty'}, [el('p', {}, [text])].concat(actions && actions.length ? [el('div', {class:'pw-actions'}, actions)] : [])); }
 function pill(text, kind) { return el('span', {class:'pw-pill ' + (kind || '')}, [text]); }
 function link(base, path, text) { return el('a', {href:base + '/' + path}, [text]); }
 function bytes(value) {
@@ -29,17 +39,61 @@ function guardLabel(guard) {
 	if (guard.pending) return _('Protection / recovery in progress');
 	return ({ready:_('Last switch verified'), rolled_back:_('Previous verified configuration restored'), cancelled:_('Switch cancelled; previous proxy retained'), blocked:_('Recovery pending; inspect logs'), switching:_('Switch in progress'), stopped:_('Stopped; normal network restored')})[guard.result] || _('No switch result yet');
 }
+function ruleHint(state) {
+	return ({acl_off:_('Turn on the Device egress main switch to load this rule.'), disabled:_('Enable this rule in its settings, then Save & Apply.'), not_applied:_('Saved but not loaded yet. Use Save & Apply.')})[state] || '';
+}
+// Setup steps are derived from live status, so the guide always points at the next missing piece.
+function guideSteps(root, data, base) {
+	var token = root.dataset.token, loaded = data.devices.some(function(d) { return d.state === 'loaded'; });
+	if (root.dataset.mode === 'openvpn') return [
+		{title:_('Import profile'), text:_('Read a local .ovpn file and check authentication, DNS and pre-proxy settings.'), done:data.vpns.length > 0,
+			actions:data.openvpn_installed ? [create(base, token, 'openvpn', _('Add OpenVPN profile'), true)] : [link(base, 'app_update', _('App Update'))]},
+		{title:_('Assign an exit'), text:_('Select it as the global exit or assign it to an IP/MAC-bound device.'), done:data.vpns.some(function(v) { return v.global || v.assignments > 0; }),
+			actions:[link(base, 'settings', _('Global egress')), link(base, 'acl', _('Device egress'))]},
+		{title:_('Verify the tunnel'), text:_('Check the tunnel route and switch health result after applying.'), done:data.counts.tunnels > 0,
+			actions:[link(base, 'log', _('Runtime Logs'))]}
+	];
+	var routed = !!(data.global.enabled && data.global.node && data.global.node.id) || data.counts.rules > 0;
+	return [
+		{title:_('Add an exit'), text:_('An exit is a proxy node or an OpenVPN profile. Subscribe, add one by hand, or import a .ovpn file.'), done:data.nodes.length > 0,
+			actions:[link(base, 'node_subscribe', _('Node Subscribe')), link(base, 'node_list', _('Node List')), link(base, 'openvpn', 'OpenVPN')]},
+		{title:_('Choose who uses it'), text:_('Set a default exit for the whole network, give single devices their own exit, or both.'), done:routed,
+			actions:[link(base, 'settings', _('Global egress')), create(base, token, 'device', _('Add device policy'))]},
+		{title:_('Apply and check'), text:_('Use Save & Apply on the form, then return here to see which exit is really in use.'), done:routed && (!!data.global.start_complete || loaded || data.counts.tunnels > 0),
+			actions:[link(base, data.counts.rules > 0 ? 'acl' : 'settings', data.counts.rules > 0 ? _('Device egress') : _('Global egress')), link(base, 'log', _('Runtime Logs'))]}
+	];
+}
+function renderGuide(root, data, base) {
+	var target = root.querySelector('#pw-guide');
+	if (!target) return;
+	var key = 'pw-plus-guide-' + root.dataset.mode, hidden = false;
+	try { hidden = localStorage.getItem(key) === '1'; } catch (e) {}
+	var steps = guideSteps(root, data, base), done = steps.filter(function(s) { return s.done; }).length;
+	if (done === steps.length) { clear(target, []); return; }
+	function toggle(value) { try { localStorage.setItem(key, value ? '1' : '0'); } catch (e) {} renderGuide(root, data, base); }
+	var button = el('button', {type:'button', class:'pw-link'}, [hidden ? _('Show setup guide') : _('Hide')]);
+	button.addEventListener('click', function() { toggle(!hidden); });
+	var progress = _('Setup guide') + ' · ' + done + ' / ' + steps.length;
+	if (hidden) { clear(target, [el('div', {class:'pw-guide-collapsed'}, [el('span', {class:'pw-muted'}, [progress]), button])]); return; }
+	var current = steps.findIndex(function(s) { return !s.done; });
+	clear(target, [el('section', {class:'pw-guide'}, [
+		el('div', {class:'pw-section-head'}, [el('h3', {}, [progress]), button]),
+		el('ol', {class:'pw-steps'}, steps.map(function(step, i) {
+			var state = step.done ? 'done' : (i === current ? 'current' : 'todo');
+			return el('li', {class:'pw-step ' + state}, [
+				el('span', {class:'pw-step-mark', 'aria-hidden':'true'}, [step.done ? '✓' : String(i + 1)]),
+				el('div', {}, [el('b', {}, [step.title]), el('small', {class:'pw-step-state'}, [step.done ? _('Done') : (i === current ? _('Next step') : '')]), el('p', {}, [step.text])]
+					.concat(i === current ? [el('div', {class:'pw-actions'}, step.actions)] : []))
+			]);
+		}))
+	])]);
+}
 function nodeName(node) { return node && node.name ? node.name : _('No exit selected'); }
 function metric(label, value, note) {
 	return el('div', {class:'pw-metric'}, [el('span', {class:'pw-muted'}, [label]), el('strong', {class:'pw-value'}, [String(value)]), el('small', {}, [note])]);
 }
 function vpnCard(base, vpn, token) {
-	var assign = el('form', {method:'post', action:base + '/plus_create'}, [
-		el('input', {type:'hidden', name:'token', value:token}),
-		el('input', {type:'hidden', name:'kind', value:'device'}),
-		el('input', {type:'hidden', name:'node', value:vpn.id}),
-		el('button', {type:'submit', class:'cbi-button'}, [_('Assign to a new device')])
-	]);
+	var assign = create(base, token, 'device', _('Assign to a new device'), false, {node:vpn.id});
 	if (!token) assign = link(base, 'acl', _('Assign devices'));
 	var facts = [];
 	function fact(label, value) { facts.push(el('dt', {}, [label]), el('dd', {}, [value])); }
@@ -92,11 +146,11 @@ function renderDevices(root, data, base) {
 			el('div', {}, [el('strong', {}, [String(d.order).padStart(2, '0') + ' · ' + d.name]), el('small', {}, [source])]),
 			el('div', {}, [pill(binding, d.bound ? '' : 'neutral'), el('small', {}, [lease])]),
 			el('div', {class:'pw-device-route'}, [el('strong', {}, ['→ ' + target]), el('small', {}, [route]), pill(ruleLabel(d.state), d.state === 'loaded' ? '' : 'warn'),
-				el('small', {}, [d.vpn_state ? vpnLabel(d.vpn_state) : _('Connectivity not measured here')])]),
+				el('small', {}, [ruleHint(d.state) || (d.vpn_state ? vpnLabel(d.vpn_state) : _('Connectivity not measured here'))])]),
 			link(base, 'acl_config/' + encodeURIComponent(d.id), _('Configure'))
 		]);
 	});
-	clear(root.querySelector('#pw-devices'), rows.length ? rows : [el('div', {class:'pw-empty'}, [query ? _('No matching devices.') : _('No device policies yet. Add a device, bind its IP/MAC, then choose an exit.')])]);
+	clear(root.querySelector('#pw-devices'), rows.length ? rows : [query ? empty(_('No matching devices.')) : empty(_('No device policies yet. Add a device, bind its IP/MAC, then choose an exit.'), [create(base, root.dataset.token, 'device', _('Add device policy'), true)])]);
 }
 function renderRuntime(root, data, base) {
 	var runtime = data.global.firewall_error ? _('Firewall setup reported an error') : (data.global.start_complete ? _('Last startup completed') : _('No completed startup record'));
@@ -111,15 +165,28 @@ function renderRuntime(root, data, base) {
 		el('p', {class:'pw-muted'}, [exit]), el('p', {class:'pw-muted'}, [saved])
 	])]);
 }
+// A lease becomes a one-click draft: the editor picks the remembered MAC up and fills the form.
+function leaseCard(root, data, base, lease) {
+	var info = [el('strong', {}, [lease.name || _('Unnamed device')]), el('span', {}, [lease.ip]), el('span', {}, [lease.mac])];
+	var mac = String(lease.mac || '').toLowerCase();
+	var policy = data.devices.find(function(d) { return d.mac && String(d.mac).toLowerCase() === mac; });
+	if (policy) return el('div', {class:'pw-lease'}, info.concat([link(base, 'acl_config/' + encodeURIComponent(policy.id), _('Policy exists · Configure'))]));
+	var form = create(base, root.dataset.token, 'device', _('Create policy'));
+	form.addEventListener('submit', function() { try { sessionStorage.setItem('pw-plus-lease', lease.mac); } catch (e) {} });
+	return el('div', {class:'pw-lease'}, info.concat([form]));
+}
 function renderDashboard(root, data, base) {
 	var mode = root.dataset.mode;
+	renderGuide(root, data, base);
 	renderProtection(root, data, base);
 	if (mode === 'global') {
 		renderRuntime(root, data, base);
 		clear(root.querySelector('#pw-vpns'), data.vpns.filter(function(v) { return v.global || v.runtime_global; }).map(function(v) { return vpnCard(base, v); }));
 		return;
 	}
-	clear(root.querySelector('#pw-vpns'), data.vpns.length ? data.vpns.map(function(v) { return vpnCard(base, v, root.dataset.token); }) : [el('div', {class:'pw-empty'}, [data.openvpn_installed ? _('No OpenVPN profiles yet. Import your first profile to get started.') : _('OpenVPN is not installed. Install the OpenVPN component first.')])]);
+	clear(root.querySelector('#pw-vpns'), data.vpns.length ? data.vpns.map(function(v) { return vpnCard(base, v, root.dataset.token); }) : [data.openvpn_installed
+		? empty(_('No OpenVPN profiles yet. Import your first profile to get started.'), mode === 'overview' ? [create(base, root.dataset.token, 'openvpn', _('Add OpenVPN profile'))] : [])
+		: empty(_('OpenVPN is not installed. Install the OpenVPN component first.'), [link(base, 'app_update', _('App Update'))])]);
 	if (mode === 'openvpn') {
 		root.querySelector('#pw-add-vpn').disabled = !data.openvpn_installed;
 		return;
@@ -133,8 +200,8 @@ function renderDashboard(root, data, base) {
 	renderRuntime(root, data, base);
 	renderDevices(root, data, base);
 	clear(root.querySelector('#pw-leases'), [data.leases.length ? el('div', {class:'pw-leases'}, data.leases.map(function(lease) {
-		return el('div', {class:'pw-lease'}, [el('strong', {}, [lease.name || _('Unnamed device')]), el('span', {}, [lease.ip]), el('span', {}, [lease.mac])]);
-	})) : el('div', {class:'pw-empty'}, [_('No current DHCP leases. Devices with static addresses can be entered manually.')])]);
+		return leaseCard(root, data, base, lease);
+	})) : empty(_('No current DHCP leases. Devices with static addresses can be entered manually.'), [create(base, root.dataset.token, 'device', _('Add device policy'))])]);
 }
 
 return baseclass.extend({
@@ -162,6 +229,7 @@ return baseclass.extend({
 			} catch (e) {
 				root.dataset.stale = 'true'; error.hidden = false;
 				error.textContent = _('Status refresh failed. Displayed values may be stale; check your connection or sign in again.');
+				if (!last) root.querySelector('#pw-updated').textContent = _('Status not loaded. Retrying every 10 seconds.');
 			} finally { clearTimeout(timeout); busy = false; refresh.disabled = false; timer = setTimeout(update, 10000); }
 		}
 		refresh.addEventListener('click', update);
