@@ -2735,3 +2735,78 @@ msgstr "请从 PassWall Plus 固件发布页安装 ChinaDNS-NG APK，然后重�
 
 msgid "Releases"
 msgstr "发布页"
+
+msgid "Turn on the Device egress main switch to load this rule."
+msgstr "打开「单设备出口」的总开关后，这条规则才会加载。"
+
+msgid "Enable this rule in its settings, then Save & Apply."
+msgstr "在策略里勾选启用，然后保存并应用。"
+
+msgid "Saved but not loaded yet. Use Save & Apply."
+msgstr "已保存但尚未加载，请点击「保存并应用」。"
+
+msgid "Add an exit"
+msgstr "添加出口"
+
+msgid "An exit is a proxy node or an OpenVPN profile. Subscribe, add one by hand, or import a .ovpn file."
+msgstr "出口就是代理节点或 OpenVPN 配置。可以通过订阅导入、手动添加，或导入 .ovpn 文件。"
+
+msgid "Choose who uses it"
+msgstr "决定谁使用它"
+
+msgid "Set a default exit for the whole network, give single devices their own exit, or both."
+msgstr "可以为整个网络设置默认出口，也可以给单台设备指定出口，两者可同时使用。"
+
+msgid "Apply and check"
+msgstr "应用并确认"
+
+msgid "Use Save & Apply on the form, then return here to see which exit is really in use."
+msgstr "在表单页点击「保存并应用」，再回到这里查看实际使用的出口。"
+
+msgid "Show setup guide"
+msgstr "显示设置向导"
+
+msgid "Hide"
+msgstr "隐藏"
+
+msgid "Setup guide"
+msgstr "设置向导"
+
+msgid "Done"
+msgstr "已完成"
+
+msgid "Next step"
+msgstr "下一步"
+
+msgid "Policy exists · Configure"
+msgstr "已有策略 · 配置"
+
+msgid "Create policy"
+msgstr "创建策略"
+
+msgid "Status not loaded. Retrying every 10 seconds."
+msgstr "状态未能加载，每 10 秒自动重试。"
+
+msgid "Open Global egress to apply"
+msgstr "前往「全局出口」应用"
+
+msgid "Manage nodes"
+msgstr "管理节点"
+
+msgid "Nodes are your exits."
+msgstr "节点就是你的出口。"
+
+msgid "Adding a node does not route any traffic yet. Pick it as the default exit in Global egress, or assign it to one device in Device egress."
+msgstr "添加节点后流量还不会经过它。请在「全局出口」把它设为默认出口，或在「单设备出口」分配给某台设备。"
+
+msgid "Turns the default exit on for every device without its own policy. Device policies keep working while this is off."
+msgstr "为没有单独策略的设备开启默认出口。关闭后，单设备策略仍然生效。"
+
+msgid "No exits yet. Add one first:"
+msgstr "还没有可用的出口，请先添加："
+
+msgid "Want different devices to use different exits? Set them up in Device egress."
+msgstr "想让不同设备使用不同出口？请在「单设备出口」中设置。"
+
+msgid "The device policies below only take effect while this is on. Saving an enabled rule with IP/MAC binding turns it on automatically."
+msgstr "打开后下方的设备策略才会生效。保存一条已启用且绑定 IP/MAC 的规则时会自动打开。"

@@ -2,9 +2,8 @@
 		{% if (!blank_page): %}
 		</div>
 		<footer class="ez-footer">
-			<strong>EzWrt <span>·</span> Make connections simple.</strong>
+			<strong>EzWrt</strong>
 			<span>
-				Powered by
 				<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">
 					{{ version.luciname }} ({{ version.luciversion }})</a>
 				/

@@ -7,7 +7,8 @@ m:appendTemplate("/plus/device_intro")
 
 s = m:section(NamedSection, "@global[0]", "global", translate("Device egress"))
 
-o = s:option(Flag, "acl_enable", translate("Main switch"))
+o = s:option(Flag, "acl_enable", translate("Main switch"),
+	translate("The device policies below only take effect while this is on. Saving an enabled rule with IP/MAC binding turns it on automatically."))
 o.rmempty = false
 o.default = false
 

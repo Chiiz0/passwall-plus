@@ -26,7 +26,29 @@ return baseclass.extend({
 					close();
 			});
 		}
+		this.initTheme();
 		return ui.menu.load().then(this.render.bind(this));
+	},
+
+	/* Cycle the appearance: follow the system, then pin light, then pin dark. */
+	initTheme: function() {
+		var button = document.getElementById('ez-theme-toggle');
+		var theme = window.ezTheme;
+		if (!button || !theme)
+			return;
+		var modes = ['auto', 'light', 'dark'];
+		var names = { auto: _('Follow system'), light: _('Light'), dark: _('Dark') };
+		var label = function() {
+			var text = _('Appearance') + ': ' + names[theme.get()];
+			button.setAttribute('aria-label', text);
+			button.setAttribute('title', text);
+		};
+		button.addEventListener('click', function() {
+			theme.set(modes[(modes.indexOf(theme.get()) + 1) % modes.length]);
+			label();
+		});
+		label();
+		button.hidden = false;
 	},
 
 	render: function(tree) {
@@ -37,11 +59,13 @@ return baseclass.extend({
 			return;
 
 		var menu = document.getElementById('topmenu');
-		var symbols = { status: '◫', system: '⚙', services: '◇', network: '⇄', logout: '↗' };
+		var crumbs = [];
 		ui.menu.getChildren(mode).forEach(function(group) {
 			var active = path[1] === group.name;
 			var children = ui.menu.getChildren(group);
-			var label = [E('span', { 'class': 'ez-nav-icon', 'aria-hidden': 'true' }, symbols[group.name] || '·'), _(group.title)];
+			var label = [E('span', { 'class': 'ez-nav-icon', 'data-icon': group.name, 'aria-hidden': 'true' }), E('span', {}, _(group.title))];
+			if (active)
+				crumbs.push(_(group.title));
 			if (!children.length) {
 				menu.appendChild(E('li', {}, E('a', {
 					'href': L.url(mode.name, group.name),
@@ -52,6 +76,8 @@ return baseclass.extend({
 			var list = E('ul', { 'class': 'ez-submenu' });
 			children.forEach(function(child) {
 				var selected = active && path[2] === child.name;
+				if (selected)
+					crumbs.push(_(child.title));
 				list.appendChild(E('li', {}, E('a', {
 					'href': L.url(mode.name, group.name, child.name),
 					'aria-current': selected ? 'page' : null
@@ -62,6 +88,19 @@ return baseclass.extend({
 				'class': active ? 'ez-active-group' : ''
 			}, [E('summary', {}, label), list])));
 		});
+
+		/* Replace the server-rendered page title with the full menu path. */
+		var location = document.getElementById('ez-location');
+		if (location && crumbs.length) {
+			while (location.firstChild)
+				location.removeChild(location.firstChild);
+			crumbs.forEach(function(title, index) {
+				var last = index === crumbs.length - 1;
+				location.appendChild(E(last ? 'strong' : 'span', {}, title));
+				if (!last)
+					location.appendChild(E('span', { 'aria-hidden': 'true' }, '/'));
+			});
+		}
 
 		var modeMenu = document.getElementById('modemenu');
 		modes.forEach(function(child) {

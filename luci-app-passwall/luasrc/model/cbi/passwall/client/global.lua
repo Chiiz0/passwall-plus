@@ -106,7 +106,8 @@ s = m:section(NamedSection, "@global[0]", "global")
 s:tab("Main", translate("Main"))
 
 -- [[ Global Settings ]]--
-o = s:taboption("Main", Flag, "enabled", translate("Main switch"))
+o = s:taboption("Main", Flag, "enabled", translate("Main switch"),
+	translate("Turns the default exit on for every device without its own policy. Device policies keep working while this is off."))
 o.rmempty = false
 
 ---- Node
@@ -142,6 +143,16 @@ function backup.validate(self, value, section)
 	local primary = self.primary_option:formvalue(section) or self.map:get(section, "node")
 	if primary ~= value and exit_types[value] and exit_types[primary] == exit_types[value] then return value end
 	return nil, translate("Choose two different proxy nodes or two different OpenVPN nodes.")
+end
+
+if #nodes_table == 0 then
+	local tips = s:taboption("Main", DummyValue, "_no_exits", "　")
+	tips.rawhtml = true
+	tips.cfgvalue = function(t, n)
+		return string.format('%s <a href="%s">%s</a> · <a href="%s">%s</a> · <a href="%s">OpenVPN</a>',
+			translate("No exits yet. Add one first:"), api.url("node_subscribe"), translate("Node Subscribe"),
+			api.url("node_list"), translate("Node List"), api.url("openvpn"))
+	end
 end
 
 -- Shunt Start
@@ -644,7 +655,7 @@ end
 o = s:taboption("Proxy", DummyValue, "_proxy_tips", "　")
 o.rawhtml = true
 o.cfgvalue = function(t, n)
-	return string.format('<a style="color: red" href="%s">%s</a>', api.url("acl"), translate("Want different devices to use different proxy modes/ports/nodes? Please use access control."))
+	return string.format('<a style="color: red" href="%s">%s</a>', api.url("acl"), translate("Want different devices to use different exits? Set them up in Device egress."))
 end
 
 s:tab("log", translate("Log"))

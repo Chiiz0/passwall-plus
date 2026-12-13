@@ -20,17 +20,37 @@
 		<meta charset="utf-8">
 		<title>EzWrt · {{ striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
 		<script>
-			var mediaQuery = window.matchMedia('(prefers-color-scheme: dark)'),
-			    rootElement = document.querySelector(':root'),
-			    setDarkMode = function(match) { rootElement.setAttribute('data-darkmode', match.matches) };
+			/* Appearance: follow the system unless the user pinned light or dark. */
+			(function() {
+				var query = window.matchMedia('(prefers-color-scheme: dark)'),
+				    root = document.documentElement,
+				    mode = 'auto';
 
-			mediaQuery.addEventListener('change', setDarkMode);
-			setDarkMode(mediaQuery);
+				try { mode = localStorage.getItem('ez-theme') || 'auto'; } catch (e) {}
+
+				function apply() {
+					root.setAttribute('data-darkmode', mode === 'dark' || (mode !== 'light' && query.matches));
+					root.setAttribute('data-ez-theme', mode);
+				}
+
+				query.addEventListener('change', apply);
+				apply();
+
+				window.ezTheme = {
+					get: function() { return mode; },
+					set: function(next) {
+						mode = next;
+						try { localStorage.setItem('ez-theme', next); } catch (e) {}
+						apply();
+					}
+				};
+			})();
 		</script>
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<meta name="darkreader-lock">
+		<meta name="theme-color" content="#0a1120">
 		<link rel="stylesheet" href="/luci-static/bootstrap/cascade.css">
-		<link rel="stylesheet" href="{{ media }}/cascade.css?v=1.0.0">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v=2.0.0">
 		<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
 		{% if (node?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
@@ -48,20 +68,21 @@
 		<aside class="ez-sidebar" id="ez-sidebar">
 			<a class="ez-brand" href="{{ dispatcher.build_url('admin') }}">
 				<img src="{{ media }}/logo.svg" width="40" height="40" alt="">
-				<span>EzWrt<small>MAKE CONNECTIONS SIMPLE</small></span>
+				<span>EzWrt<small>PassWall Plus</small></span>
 			</a>
 			<nav aria-label="{{ _('Main menu') }}"><ul id="topmenu"></ul></nav>
-			<div class="ez-sidebar-foot"><span class="ez-dot"></span> {{ striptags(boardinfo.hostname ?? 'EzWrt') }}<small>Powered by OpenWrt</small></div>
+			<div class="ez-sidebar-foot"><span class="ez-dot"></span><span>{{ striptags(boardinfo.hostname ?? 'EzWrt') }}</span><small>{{ striptags(boardinfo.release?.description ?? 'OpenWrt') }}</small></div>
 		</aside>
 		<header class="ez-topbar">
-			<button type="button" class="ez-menu-toggle" aria-controls="ez-sidebar" aria-expanded="false" aria-label="{{ _('Main menu') }}">☰</button>
-			<div class="ez-location"><span>EzWrt</span><span aria-hidden="true">/</span><strong>{{ dispatched?.title ? _(dispatched.title) : _('Overview') }}</strong></div>
+			<button type="button" class="ez-icon-btn ez-menu-toggle" aria-controls="ez-sidebar" aria-expanded="false" aria-label="{{ _('Main menu') }}"></button>
+			<div class="ez-location" id="ez-location"><span>EzWrt</span><span aria-hidden="true">/</span><strong>{{ dispatched?.title ? _(dispatched.title) : _('Overview') }}</strong></div>
 			<div id="indicators"></div>
+			<button type="button" class="ez-icon-btn ez-theme-toggle" id="ez-theme-toggle" hidden></button>
 		</header>
 
 		<div id="maincontent" class="container">
 			{% if (!ctx.authsession): %}
-			<div class="ez-welcome"><img src="{{ media }}/logo.svg" width="56" height="56" alt=""><h1>EzWrt</h1><p>MAKE CONNECTIONS SIMPLE</p></div>
+			<div class="ez-welcome"><img src="{{ media }}/logo.svg" width="56" height="56" alt=""><h1>EzWrt</h1><p>{{ striptags(boardinfo.hostname ?? 'EzWrt') }}</p></div>
 			{% endif %}
 			{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
 				<div class="alert-message warning">
